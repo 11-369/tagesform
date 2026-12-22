@@ -3,3 +3,8 @@ node_modules/
 *.fit
 *.tcx
 tagesform-sicherung-*.json
+# Strava-Export
+*.csv
+*.zip
+*.gz
+export_*/

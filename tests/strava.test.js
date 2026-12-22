@@ -8,7 +8,7 @@ const rows = ['111,"05.12.2026, 09:15:30","Runde, ""schön""",Radfahrt,"Zeile 1\
 const csv = '\uFEFF' + [DE, ...rows].join('\n') + '\n';
 let n = 0; const id = () => 'n' + ++n;
 
-test('Strava-Export: Werte mit ausgedachten Werten (24,36 km, 1:12:24, 310 m, 54 km/h, 1:50:10)', () => {
+test('Strava-Export: Fahrt mit ausgedachten Werten (24,36 km, 1:12:24, 310 m, 54 km/h, 1:50:10)', () => {
   const { rides, skipped } = X.parseStrava(csv), r = rides[0]; assert.equal(skipped, 1); assert.equal(rides.length, 3);
   assert.deepEqual([r.distanceKm, L.fmtHms(r.movingS), r.elevM, r.stravaKmh, L.fmtHms(r.elapsedS), r.kcal, r.avgHr, r.sport], [24.36, '1:12:24 h', 310, 54, '1:50:10 h', 640, null, 'rad']);
   assert.equal(L.avgKmh(r).toFixed(1), '20.2'); assert.equal(r.start, '2026-12-05T09:15:30.000Z');
