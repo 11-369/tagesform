@@ -64,8 +64,8 @@ function viewToday(data) {
       h('h1', {}, HEAD[hint.level]), h('p', {}, text)),
     ui.rescued && h('p', { className: 'err' }, 'Die gespeicherten Daten waren beschädigt und wurden zur Seite gelegt. Spiel unter „Mehr“ deine letzte Sicherung ein.'),
     h('div', { className: 'pair' },
-      h('button', { className: c ? 'quiet' : '', onclick: () => go('eintragen', 'checkin', c ? { date: day } : null) }, c ? 'Check ändern' : 'Morgen-Check'),
-      h('button', { className: c ? '' : 'quiet', onclick: () => go('eintragen', 'training') }, 'Training')),
+      h('button', { className: c ? 'quiet' : '', onclick: () => open('eintragen', 'checkin', c ? { date: day } : null) }, c ? 'Check ändern' : 'Morgen-Check'),
+      h('button', { className: c ? '' : 'quiet', onclick: () => open('eintragen', 'training') }, 'Training')),
     installNote(),
     L.backupDue(data, now().getTime()) && h('div', { className: 'note' }, h('p', {}, h('b', {}, 'Zeit für eine Sicherung. '), 'Deine Daten liegen nur auf diesem Gerät.'), h('button', { onclick: backup }, 'Sicherung speichern')),
     hint.level !== null && rowDetail('Hinweis', `${reasons.length} von 3`, h('p', {}, 'So viele Punkte sprechen heute gegen volles Training:'), h('ul', { className: 'plain' }, hint.checks.map((x) => h('li', {}, x.detail))), h('p', { className: 'small' }, 'Die Grenzwerte sind Startwerte. Der Hinweis ist keine medizinische Aussage.')),
@@ -123,7 +123,7 @@ function readNum(f, id, label, max, whole) {
 const need = (v, t) => { if (v === null) throw new Error(t); return v; };
 function form(onsave, ...kids) {
   const err = h('p', { className: 'err', hidden: true, role: 'alert' });
-  const f = h('form', { noValidate: true, onsubmit: async (e) => {
+  const f = h('form', { noValidate: true, oninput: () => { ui.dirty = true; }, onsubmit: async (e) => {
     e.preventDefault(); err.hidden = true;
     try { await onsave(f); } catch (x) { err.textContent = x.message; err.hidden = false; err.scrollIntoView({ block: 'center' }); }
   } }, ...kids, err, h('button', { className: 'wide', type: 'submit' }, 'Speichern'));
@@ -137,11 +137,13 @@ function checkinForm(data) {
     const kg = f.weight.value.trim().replace(',', '.');
     if (kg) { n.weight = Number(kg); if (!(n.weight >= 20 && n.weight <= 400)) throw new Error('Das Gewicht stimmt nicht. Beispiel: 81,5'); }
     if (n.date !== c?.date && getData().checkins.some((x) => x.date === n.date) && !(await ask('Check ersetzen?', `Für ${niceDay(n.date)} gibt es schon einen Morgen-Check.`, 'Ersetzen'))) return;
-    S.putCheckin(n, ui.edit ? c?.date : undefined); toast('Gespeichert'); go(ui.edit && date !== today() ? 'verlauf' : 'heute');
+    S.putCheckin(n, ui.edit ? c?.date : undefined); toast('Gespeichert'); if (!ui.edit) return go('heute');
+    if (trail.at(-1)?.view === 'check') trail.at(-1).edit = { date: n.date };
+    back();
   }, dateField(date), durField('Wie lange hast du geschlafen?', c?.sleepMin),
   scale('quality', 'Schlafqualität', 1, 5, c?.quality, ['schlecht', 'sehr gut']), scale('feel', 'Wie fühlst du dich?', 1, 5, c?.feel, ['erschöpft', 'topfit']),
   field('weight', 'Gewicht in kg (freiwillig)', h('input', { type: 'text', inputMode: 'decimal', maxLength: 6, value: c?.weight ? L.fmtNum(c.weight, 1) : '' })));
-  return [f, c && ui.edit && h('button', { className: 'link', onclick: async () => { if (await ask('Morgen-Check löschen?', `Der Eintrag für ${niceDay(c.date)} wird entfernt.`, 'Löschen', true)) { S.removeCheckin(c.date); toast('Gelöscht'); go('verlauf'); } } }, 'Diesen Check löschen')];
+  return [f, c && ui.edit && h('button', { className: 'link', onclick: () => removeCheck(c) }, 'Diesen Check löschen')];
 }
 
 function workoutForm(data) {
@@ -160,7 +162,7 @@ function workoutForm(data) {
     if (n.start && n.date !== w.date) n.start = null;
     const twin = !isOld && !w.asNew && L.findDuplicate(getData().workouts, n);
     if (twin && !(await ask('Schon eingetragen?', `${cap(niceDay(twin.date))} gibt es bereits ${L.SPORTS[twin.sport]} mit ${L.fmtDur(twin.min)}. Trotzdem als weiteres Training speichern?`, 'Trotzdem speichern'))) return;
-    S.putWorkout(n); toast(`Gespeichert, Belastung ${L.fmtNum(L.load(n))}`); isOld || n.start ? go('fahrt', null, { id: n.id }) : go('heute');
+    S.putWorkout(n); toast(`Gespeichert, Belastung ${L.fmtNum(L.load(n))}`); if (isOld) back(); else if (n.start) go('fahrt', null, { id: n.id }); else go('heute');
   },
   facts.length > 0 && !isOld && h('div', { className: 'note' }, h('p', {}, h('b', {}, 'Aus deiner Datei gelesen')), h('p', {}, facts.join(' · ')), h('p', { className: 'small soft' }, 'Die Dauer ist die Fahrzeit ohne Pausen. Die Route wird nicht gespeichert. Es fehlt nur noch die Anstrengung.')),
   h('fieldset', {}, h('legend', {}, 'Sportart'), h('div', { className: 'opts n4', onchange: (e) => { if (e.target.value === 'rad') more.open = true; } }, Object.entries(L.SPORTS).map(([k, v]) => h('label', {}, h('input', { type: 'radio', name: 'sport', value: k, checked: w.sport === k, id: `sport-${k}` }), h('span', {}, v))))),
@@ -199,41 +201,71 @@ function viewEntry(data) {
 // ---------- Verlauf ----------
 function workoutRow(w) {
   const extra = [L.fmtDur(w.min), `Anstrengung ${w.effort}`, w.distanceKm != null && `${L.fmtNum(w.distanceKm, 1)} km`, w.elevM != null && `${L.fmtNum(w.elevM)} Hm`, w.power && `Kraft ${w.power} von 5`].filter(Boolean).map((t) => t.replaceAll(' ', '\u00a0')).join(' · ');
-  return h('li', {}, h('button', { className: 'row', onclick: () => go('fahrt', null, { id: w.id }) }, h('span', {}, h('b', {}, `${L.SPORTS[w.sport]}, ${niceDay(w.date)}`), h('small', {}, extra), w.note && h('small', {}, w.note)), h('span', { className: 'num' }, L.fmtNum(L.load(w)))));
+  return h('li', {}, h('button', { className: 'row', onclick: () => open('fahrt', null, { id: w.id }) }, h('span', {}, h('b', {}, `${L.SPORTS[w.sport]}, ${niceDay(w.date)}`), h('small', {}, extra), w.note && h('small', {}, w.note)), h('span', { className: 'num' }, L.fmtNum(L.load(w)))));
 }
+/** Kacheln mit den wichtigsten Werten. Antippen zeigt darunter, wie der Wert entsteht. items: [Name, Wert, Erklärung] */
+function board(items) {
+  const why = h('div', { className: 'why', 'aria-live': 'polite' }, h('p', {}, 'Tippe auf eine Kennzahl, um ihre Rechnung zu sehen.'));
+  const tiles = items.filter(Boolean).map(([name, value, ...text]) => h('button', { 'aria-pressed': 'false', onclick: (e) => {
+    const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
+    tiles.forEach((t) => t.setAttribute('aria-pressed', 'false')); e.currentTarget.setAttribute('aria-pressed', String(on));
+    why.replaceChildren(...(on ? text : ['Tippe auf eine Kennzahl, um ihre Rechnung zu sehen.']).map((t) => h('p', {}, t)));
+  } }, h('b', {}, value), h('span', {}, name)));
+  return [h('div', { className: `board b${tiles.length}` }, tiles), why];
+}
+const longDay = (d) => dayLabel(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+const actions = (edit, remove) => h('div', { className: 'pair' }, h('button', { onclick: edit }, 'Bearbeiten'), h('button', { className: 'quiet', onclick: remove }, 'Löschen'));
+
 function viewWorkout(data) {
   const w = data.workouts.find((x) => x.id === ui.edit?.id);
-  if (!w) { ui.view = 'verlauf'; return viewHistory(data); }
-  const v = L.avgKmh(w), file = !!w.start, time = w.movingS ? L.fmtHms(w.movingS) : L.fmtDur(w.min), dash = 'nicht erfasst', ride = w.sport === 'rad' || w.distanceKm !== null;
+  if (!w) return viewHistory(data);
+  const v = L.avgKmh(w), file = !!w.start, ride = w.sport === 'rad' || w.distanceKm !== null, dash = 'nicht erfasst', none = '–';
+  const src = file ? 'Aus der Datei gelesen oder von dir angepasst.' : 'Von dir eingetragen.', again = 'Lies die GPX-Datei noch einmal ein und wähl „Ergänzen“, dann kommt der Wert dazu, falls er in der Datei steht.';
   const k = L.calories(w, data.checkins), whyNot = { km: 'Für eine Schätzung fehlen die Kilometer.', kg: 'Für eine Schätzung fehlt dein Gewicht. Trag es einmal im Morgen-Check ein.', sport: 'Für „Sonstiges“ gibt es keine passende Schätzung. Du kannst den Wert unter „Bearbeiten“ eintragen.' };
-  const big = (t, n) => h('div', {}, h('b', {}, n), h('span', {}, t)), src = file ? 'Aus der Datei gelesen oder von dir angepasst.' : 'Von dir eingetragen.', again = 'Lies die GPX-Datei noch einmal ein und wähl „Ergänzen“, dann kommt der Wert dazu, falls er in der Datei steht.';
-  return [h('div', { className: 'top' }, h('button', { className: 'link', onclick: () => go('verlauf') }, 'Zum Verlauf'), h('h1', {}, L.SPORTS[w.sport]), h('p', { className: 'soft' }, dayLabel(w.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
-    h('div', { className: 'figs' }, ride && big('Distanz', w.distanceKm !== null ? `${L.fmtNum(w.distanceKm, 2)} km` : '–'), big(w.movingS ? 'Bewegungszeit' : 'Dauer', time.replace(' h', '')), ride && big('Höhenmeter', w.elevM !== null ? `${L.fmtNum(w.elevM)} m` : '–')),
-    rowDetail('Belastung', L.fmtNum(L.load(w)), h('p', {}, `${w.min} min × Anstrengung ${w.effort} = ${L.fmtNum(L.load(w))}`)),
-    ride && rowDetail('Tempo im Schnitt', v ? `${L.fmtNum(v, 1)} km/h` : dash, h('p', {}, v ? `${L.fmtNum(w.distanceKm, 2)} km ÷ ${L.fmtNum(L.rideSeconds(w) / 3600, 3)} h. Pausen zählen ${w.movingS ? 'nicht mit' : 'mit, falls sie in deiner Dauer stecken'}.` : 'Dafür fehlen die Kilometer.')),
-    ride && rowDetail('Höchsttempo', w.maxKmh ? `${L.fmtNum(w.maxKmh, 1)} km/h` : dash, h('p', {}, w.maxKmh ? 'Schnellster Abschnitt über mindestens 5 Sekunden, aus GPS-Punkten berechnet. Strava kann etwas anderes anzeigen.' : again)),
-    ride && rowDetail('Verstrichene Zeit', w.elapsedS ? L.fmtHms(w.elapsedS) : dash, h('p', {}, w.elapsedS ? 'Vom ersten bis zum letzten Punkt der Aufzeichnung.' : again)),
-    ride && rowDetail('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, h('p', {}, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}. Unter 0,8 m/s gilt als Pause.` : again)),
-    ride && w.elevM !== null && rowDetail('Höhenmeter', `${file ? 'etwa ' : ''}${L.fmtNum(w.elevM)} m`, h('p', {}, src), file && h('p', {}, 'Aus der Datei zählen Anstiege ab 3 Metern. Strava rechnet anders, kleine Abweichungen sind normal.')),
-    (ride || w.avgHr) && rowDetail('Puls, Schnitt / Maximum', w.avgHr ? `${w.avgHr} / ${w.maxHr ?? '–'}` : dash, h('p', {}, w.avgHr ? 'Aus der Datei, in Schlägen pro Minute.' : 'In dieser Aufzeichnung ist kein Puls enthalten.')),
-    ride && w.cadence !== null && rowDetail('Trittfrequenz', `${L.fmtNum(w.cadence)} pro min`, h('p', {}, 'Schnitt aus der Datei, ohne die Zeit, in der du nicht getreten hast.')),
-    ride && w.watts !== null && rowDetail('Leistung', `${L.fmtNum(w.watts)} Watt`, h('p', {}, 'Schnitt aus der Datei.')),
-    w.tempC !== null && rowDetail('Temperatur', `${L.fmtNum(w.tempC)} °C`, h('p', {}, 'Schnitt aus der Datei, vom Sensor deines Geräts.')),
-    rowDetail('Kalorien', k.missing ? dash : `${k.own ? '' : 'ca. '}${L.fmtNum(k.value)} kcal`, ...(k.missing ? [h('p', {}, whyNot[k.missing])] : k.own ? [h('p', {}, 'Von dir eingetragen.')] : [
-      h('p', {}, `Geschätzt: ${L.fmtNum(k.met, 1)} × ${L.fmtNum(k.kg, 1)} kg × ${L.fmtNum(k.hours, 2)} h, auf 10 gerundet. Gewicht vom ${dayLabel(k.kgDate, { day: 'numeric', month: 'numeric', year: 'numeric' })}.`),
-      h('p', {}, `Der Faktor ${L.fmtNum(k.met, 1)} kommt aus einer Forschungstabelle ${w.sport === 'rad' ? 'und richtet sich nach deinem Schnitt. Höhenmeter und Untergrund zählen nicht mit.' : 'und richtet sich nach deiner Anstrengung.'} Der echte Wert kann deutlich abweichen. Trägst du den Wert aus Strava ein, gilt der.`)])),
-    w.power && rowDetail('Kraft', `${w.power} von 5`, h('p', {}, 'Deine eigene Einschätzung.')),
+  const kcal = ['Kalorien (kcal)', k.missing ? none : `${k.own ? '' : 'ca. '}${L.fmtNum(k.value)}`, ...(k.missing ? [whyNot[k.missing]] : k.own ? ['Von dir eingetragen.'] : [
+    `Geschätzt: ${L.fmtNum(k.met, 1)} × ${L.fmtNum(k.kg, 1)} kg × ${L.fmtNum(k.hours, 2)} h, auf 10 gerundet. Gewicht vom ${dayLabel(k.kgDate, { day: 'numeric', month: 'numeric', year: 'numeric' })}.`,
+    `Der Faktor ${L.fmtNum(k.met, 1)} kommt aus einer Forschungstabelle und richtet sich nach ${w.sport === 'rad' ? 'deinem Schnitt. Höhenmeter und Untergrund zählen nicht mit.' : 'deiner Anstrengung.'} Der echte Wert kann deutlich abweichen. Trägst du den Wert aus Strava ein, gilt der.`])];
+  const effort = ['Anstrengung', `${w.effort} von 10`, 'Deine eigene Einschätzung.'], power = ['Kraft', w.power ? `${w.power} von 5` : none, w.power ? 'Deine eigene Einschätzung.' : 'Nicht eingetragen.'];
+  const loadTile = ['Belastung', L.fmtNum(L.load(w)), `${w.min} min × Anstrengung ${w.effort} = ${L.fmtNum(L.load(w))}`];
+  const time = [w.movingS ? 'Bewegungszeit' : 'Dauer', (w.movingS ? L.fmtHms(w.movingS) : L.fmtDur(w.min)).replace(' h', ''), w.movingS ? 'Aus der Datei, ohne Pausen.' : src];
+  const row = (label, value, text) => rowDetail(label, value, h('p', {}, text));
+  return [h('div', { className: 'top' }, h('h1', {}, L.SPORTS[w.sport]), h('p', { className: 'soft' }, longDay(w.date))),
+    ...board(ride ? [
+      ['Kilometer', w.distanceKm !== null ? L.fmtNum(w.distanceKm, 2) : none, w.distanceKm !== null ? src : 'Nicht erfasst.'], time,
+      ['Höhenmeter', w.elevM !== null ? L.fmtNum(w.elevM) : none, ...(w.elevM !== null ? [src, file && 'Aus der Datei zählen Anstiege ab 3 Metern. Strava rechnet anders, kleine Abweichungen sind normal.'].filter(Boolean) : ['Nicht erfasst.'])],
+      ['Schnitt (km/h)', v ? L.fmtNum(v, 1) : none, v ? `${L.fmtNum(w.distanceKm, 2)} km ÷ ${L.fmtNum(L.rideSeconds(w) / 3600, 3)} h. Pausen zählen ${w.movingS ? 'nicht mit' : 'mit, falls sie in deiner Dauer stecken'}.` : 'Dafür fehlen die Kilometer.'],
+      kcal, loadTile] : [time, loadTile, kcal, effort, power, w.avgHr && ['Puls im Schnitt', String(w.avgHr), 'Aus der Datei, in Schlägen pro Minute.']]),
     w.note && h('div', { className: 'note' }, h('p', {}, w.note)),
-    h('div', { className: 'pair' }, h('button', { onclick: () => go('eintragen', 'training', w) }, 'Bearbeiten'), h('button', { className: 'quiet', onclick: () => removeWorkout(w) }, 'Löschen'))];
+    ride && h('h2', {}, 'Weitere Werte'),
+    ...(ride ? [row('Höchsttempo', w.maxKmh ? `${L.fmtNum(w.maxKmh, 1)} km/h` : dash, w.maxKmh ? 'Schnellster Abschnitt über mindestens 5 Sekunden, aus GPS-Punkten berechnet. Strava kann etwas anderes anzeigen.' : again),
+      row('Verstrichene Zeit', w.elapsedS ? L.fmtHms(w.elapsedS) : dash, w.elapsedS ? 'Vom ersten bis zum letzten Punkt der Aufzeichnung.' : again),
+      row('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}. Unter 0,8 m/s gilt als Pause.` : again),
+      row('Puls, Schnitt / Maximum', w.avgHr ? `${w.avgHr} / ${w.maxHr ?? none}` : dash, w.avgHr ? 'Aus der Datei, in Schlägen pro Minute.' : 'In dieser Aufzeichnung ist kein Puls enthalten.'),
+      w.cadence !== null && row('Trittfrequenz', `${L.fmtNum(w.cadence)} pro min`, 'Schnitt aus der Datei, ohne die Zeit, in der du nicht getreten hast.'),
+      w.watts !== null && row('Leistung', `${L.fmtNum(w.watts)} Watt`, 'Schnitt aus der Datei.'),
+      w.tempC !== null && row('Temperatur', `${L.fmtNum(w.tempC)} °C`, 'Schnitt aus der Datei, vom Sensor deines Geräts.'),
+      row(effort[0], effort[1], effort[2]), w.power && row(power[0], power[1], power[2])] : []),
+    actions(() => open('eintragen', 'training', w), () => removeWorkout(w))];
 }
-async function removeWorkout(w) { if (await ask('Training löschen?', `${L.SPORTS[w.sport]}, ${niceDay(w.date)}`, 'Endgültig löschen', true)) { S.removeWorkout(w.id); toast('Gelöscht'); go('verlauf'); } }
+function viewCheck(data) {
+  const c = data.checkins.find((x) => x.date === ui.edit?.date);
+  if (!c) return viewHistory(data);
+  const sl = L.sleepAverage(data, c.date), hint = L.dayHint(data, c.date), diff = sl.count ? c.sleepMin - Math.round(sl.avg) : 0;
+  return [h('div', { className: 'top' }, h('h1', {}, 'Morgen-Check'), h('p', { className: 'soft' }, longDay(c.date))),
+    ...board([['Schlaf (Std.)', L.fmtDur(c.sleepMin).replace(' h', ''), sl.count ? `Schnitt der 14 Tage davor: ${L.fmtDur(sl.avg)} aus ${sl.count} ${sl.count === 1 ? 'Nacht' : 'Nächten'}. Das sind ${L.fmtDur(Math.abs(diff))} ${diff < 0 ? 'weniger' : 'mehr'}.` : 'Davor ist keine Nacht erfasst, ein Vergleich geht noch nicht.'],
+      ['Schlafqualität', `${c.quality} von 5`, 'Deine eigene Einschätzung.'], ['Gefühl', `${c.feel} von 5`, 'Deine eigene Einschätzung.'], ['Gewicht (kg)', c.weight !== null ? L.fmtNum(c.weight, 1) : '–', c.weight !== null ? 'Von dir eingetragen.' : 'Nicht eingetragen.']]),
+    h('div', { className: 'note' }, h('p', {}, h('b', {}, `Hinweis an diesem Tag: ${HEAD[hint.level]}`)), hint.checks.map((x) => h('p', { className: 'small soft' }, x.detail))),
+    actions(() => open('eintragen', 'checkin', { date: c.date }), () => removeCheck(c))];
+}
+async function removeCheck(c) { if (await ask('Morgen-Check löschen?', `Der Eintrag für ${niceDay(c.date)} wird entfernt.`, 'Endgültig löschen', true)) { S.removeCheckin(c.date); toast('Gelöscht'); leaveDeleted(); } }
+async function removeWorkout(w) { if (await ask('Training löschen?', `${L.SPORTS[w.sport]}, ${niceDay(w.date)}`, 'Endgültig löschen', true)) { S.removeWorkout(w.id); toast('Gelöscht'); leaveDeleted(); } }
 function rideSection(data) {
   if (!data.workouts.some((w) => w.sport === 'rad')) return [];
   const month = ui.period === 'monat', ps = L.ridePeriods(data, today(), ui.period, month ? 6 : 8), cur = ps.at(-1), b = L.rideBests(data);
   const name = (p) => (month ? cap(dayLabel(p.start, { month: 'long', year: 'numeric' })) : `Woche ab ${dayLabel(p.start, { day: 'numeric', month: 'numeric' })}`);
   const max = niceMax(Math.max(...ps.map((p) => p.km)), [20, 50, 100, 200, 300, 400, 600, 1000, 2000, 3000]), big = (t, n) => h('div', {}, h('b', {}, n), h('span', {}, t));
   const gaps = [cur.noKm && `${cur.noKm} ohne Kilometer`, cur.noHm && `${cur.noHm} ohne Höhenmeter`].filter(Boolean).join(', ');
-  const best = (t, x, txt) => x && h('li', {}, h('button', { className: 'row', onclick: () => go('fahrt', null, { id: x.w.id }) }, h('span', {}, h('b', {}, t), h('small', {}, cap(niceDay(x.w.date)))), h('span', { className: 'num' }, txt)));
+  const best = (t, x, txt) => x && h('li', {}, h('button', { className: 'row', onclick: () => open('fahrt', null, { id: x.w.id }) }, h('span', {}, h('b', {}, t), h('small', {}, cap(niceDay(x.w.date)))), h('span', { className: 'num' }, txt)));
   return [h('h2', {}, 'Radfahren'), h('div', { className: 'chips' }, [['woche', 'Woche'], ['monat', 'Monat']].map(([k, t]) => h('button', { 'aria-pressed': String(ui.period === k), onclick: () => { ui.period = k; const y = scrollY; render(); scrollTo(0, y); } }, t))),
     h('p', { className: 'soft' }, `${month ? 'Dieser Monat' : 'Diese Woche'}: ${cur.count} ${cur.count === 1 ? 'Fahrt' : 'Fahrten'}${gaps ? `, davon ${gaps}` : ''}`),
     h('div', { className: 'figs' }, big('Kilometer', L.fmtNum(cur.km, 1)), big('Höhenmeter', L.fmtNum(cur.hm)), big('Stunden', L.fmtDur(cur.sec / 60).replace(' h', ''))),
@@ -255,7 +287,7 @@ function viewHistory(data) {
       chart(days.map((d, i) => { const c = by.get(d); return { value: c ? c.sleepMin : null, label: i % 3 === 1 ? dayLabel(d, { day: 'numeric', month: 'numeric' }) : '', text: c ? `${cap(niceDay(d))}: ${L.fmtDur(c.sleepMin)}, Qualität ${c.quality}, Gefühl ${c.feel}` : `${cap(niceDay(d))}: nicht erfasst` }; }),
         { name: 'Schlafdauer der letzten 14 Tage', color: 'var(--sleep)', max: sMax, ticks: [0, 240, 480], tick: (t) => `${t / 60} h`, avg: nights.length > 1 ? avg : null }));
   } else out.push(h('p', { className: 'soft' }, 'In den letzten 14 Tagen ist kein Morgen-Check erfasst.'));
-  if (data.checkins.length) out.push(h('details', {}, h('summary', {}, h('span', {}, 'Morgen-Checks ansehen und ändern')), h('ul', { className: 'list' }, [...data.checkins].reverse().slice(0, 60).map((c) => h('li', {}, h('button', { className: 'row', onclick: () => go('eintragen', 'checkin', { date: c.date }) }, h('span', {}, h('b', {}, cap(niceDay(c.date))), h('small', {}, `Qualität ${c.quality} · Gefühl ${c.feel}${c.weight ? ` · ${L.fmtNum(c.weight, 1)} kg` : ''}`)), h('span', { className: 'num' }, L.fmtDur(c.sleepMin))))))));
+  if (data.checkins.length) out.push(h('details', { open: ui.checksOpen, ontoggle: (e) => { ui.checksOpen = e.target.open; } }, h('summary', {}, h('span', {}, 'Morgen-Checks ansehen')), h('ul', { className: 'list' }, [...data.checkins].reverse().slice(0, 60).map((c) => h('li', {}, h('button', { className: 'row', onclick: () => open('check', null, { date: c.date }) }, h('span', {}, h('b', {}, cap(niceDay(c.date))), h('small', {}, `Qualität ${c.quality} · Gefühl ${c.feel}${c.weight ? ` · ${L.fmtNum(c.weight, 1)} kg` : ''}`)), h('span', { className: 'num' }, L.fmtDur(c.sleepMin))))))));
   out.push(h('h2', {}, 'Belastung pro Woche'));
   if (weeks.some((w) => w.sum)) out.push(chart(weeks.map((w, i) => ({ value: w.sum, label: i % 2 ? dayLabel(w.start, { day: 'numeric', month: 'numeric' }) : '', text: `Woche ab ${dayLabel(w.start, { day: 'numeric', month: 'numeric' })}: ${L.fmtNum(w.sum)} aus ${w.count} ${w.count === 1 ? 'Training' : 'Trainings'}${i === 7 ? ', läuft noch' : ''}` })),
     { name: 'Belastung der letzten 8 Wochen', color: 'var(--load)', max: wMax, ticks: [0, wMax / 2, wMax], tick: (t) => L.fmtNum(t) }));
@@ -317,14 +349,21 @@ function viewMore(data) {
 
 // ---------- Rahmen ----------
 const NAV = [['heute', 'Heute', 'M4 18h16M7 18a5 5 0 0 1 10 0M12 5v3M4.5 10l2 2M19.5 10l-2 2'], ['eintragen', 'Eintragen', 'M12 5v14M5 12h14'], ['verlauf', 'Verlauf', 'M5 19v-6M12 19V5M19 19v-9'], ['mehr', 'Mehr', 'M5 12h.01M12 12h.01M19 12h.01']];
-function go(view, tab, edit = null) { ui.view = view; if (tab) ui.tab = tab; ui.edit = edit; render(); scrollTo(0, 0); main.focus({ preventScroll: true }); }
+const trail = []; // Weg zurück: von wo aus eine Unterseite geöffnet wurde, samt Scrollposition
+function show(view, tab, edit, y = 0) { ui.view = view; if (tab) ui.tab = tab; ui.edit = edit; render(); scrollTo(0, y); main.focus({ preventScroll: true }); }
+function go(view, tab, edit = null) { trail.length = 0; show(view, tab, edit); }
+function open(view, tab, edit = null) { trail.push({ view: ui.view, tab: ui.tab, edit: ui.edit, y: scrollY }); show(view, tab, edit); }
+function back() { const t = trail.pop() || { view: 'verlauf', edit: null, y: 0 }; show(t.view, t.tab, t.edit, t.y); }
+function leaveDeleted() { while (['fahrt', 'check', 'eintragen'].includes(trail.at(-1)?.view)) trail.pop(); back(); }
+const mayLeave = async () => !ui.dirty || ask('Änderungen verwerfen?', 'Deine Eingaben auf dieser Seite sind noch nicht gespeichert.', 'Verwerfen', true, 'Weiter bearbeiten');
+const backButton = () => (trail.length || ['fahrt', 'check'].includes(ui.view)) && h('button', { className: 'back', onclick: async () => { if (await mayLeave()) back(); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M15 5l-7 7 7 7' })), 'Zurück');
 function render() {
-  ui.drawnOn = today();
+  ui.drawnOn = today(); ui.dirty = false;
   try {
     const data = getData();
-    main.replaceChildren(...{ heute: viewToday, eintragen: viewEntry, verlauf: viewHistory, fahrt: viewWorkout, mehr: viewMore }[ui.view](data).filter(Boolean));
+    main.replaceChildren(...[backButton(), ...{ heute: viewToday, eintragen: viewEntry, verlauf: viewHistory, fahrt: viewWorkout, check: viewCheck, mehr: viewMore }[ui.view](data)].filter(Boolean));
   } catch (e) { main.replaceChildren(h('div', { className: 'top' }, h('h1', {}, 'Tagesform')), h('p', { className: 'err' }, e.newer ? e.message : `Deine Daten konnten nicht geladen werden. ${e.message}`)); }
-  $('nav').replaceChildren(...NAV.map(([k, t, d]) => h('button', { 'aria-current': ui.view === k || (k === 'verlauf' && ui.view === 'fahrt') ? 'page' : null, onclick: () => go(k, k === 'eintragen' ? 'checkin' : null) }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d })), t)));
+  $('nav').replaceChildren(...NAV.map(([k, t, d]) => h('button', { 'aria-current': ui.view === k || (k === 'verlauf' && ['fahrt', 'check'].includes(ui.view)) ? 'page' : null, onclick: async () => { if (await mayLeave()) go(k, k === 'eintragen' ? 'checkin' : null); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d })), t)));
 }
 render();
 // Neuer Tag oder Änderung in einem anderen Fenster: neu zeichnen, aber keine halb ausgefüllten Formulare verwerfen.
