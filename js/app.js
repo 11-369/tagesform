@@ -344,14 +344,24 @@ function viewMore(data) {
     h('details', {}, h('summary', {}, h('span', {}, 'Radfahrten')), h('div', {}, h('p', {}, 'Tempo im Schnitt: Kilometer ÷ Stunden in Bewegung. Pausen: verstrichene Zeit − Bewegungszeit.'), h('p', {}, `Der schnellste Schnitt zählt erst ab ${L.BEST_MIN_KM} km. Höhenmeter und Höchsttempo aus GPS-Daten sind ungefähr.`), h('p', {}, 'Puls, Trittfrequenz, Leistung und Temperatur erscheinen nur, wenn dein Gerät sie aufgezeichnet hat.'))),
     h('details', {}, h('summary', {}, h('span', {}, 'Kalorien')), h('div', {}, h('p', {}, 'Geschätzt: Faktor × Gewicht × Stunden. Die Faktoren stammen aus dem „2024 Adult Compendium of Physical Activities“ (pacompendium.com).'),
       h('p', {}, 'Rad nach Schnitt: unter 16,1 km/h 4,0 · bis 19,3 km/h 6,8 · bis 22,5 km/h 8,0 · bis 25,7 km/h 10,0 · bis 32,2 km/h 12,0 · darüber 16,8.'), h('p', {}, 'Tennis 6,8, ab Anstrengung 7: 8,0. Krafttraining 3,5, ab Anstrengung 7: 6,0. Die Grenze bei Anstrengung 7 ist unser Startwert.'), h('p', {}, 'Das ist eine grobe Orientierung, der Ruheverbrauch ist enthalten. Dein eigener Eintrag geht immer vor.'))),
+    h('h2', {}, 'Version'), h('p', { className: 'soft' }, `Du nutzt Version ${L.APP_VERSION}. Neue Versionen lädt Tagesform von selbst, wenn du online bist.`), h('button', { className: 'quiet wide', onclick: searchUpdate }, 'Nach Update suchen'),
     h('h2', {}, 'Deine Daten'), h('p', { className: 'soft' }, 'Tagesform sendet keine Einträge ins Internet, nutzt keine fremden Dienste und zählt keine Besuche.'),
     h('button', { className: 'link', onclick: async () => { if (await ask('Wirklich alles löschen?', 'Alle Einträge auf diesem Gerät werden entfernt. Ohne Sicherung lässt sich das nicht rückgängig machen.', 'Alles löschen', true)) { S.wipeData(); ui.rescued = false; toast('Alles gelöscht'); go('heute'); } } }, 'Alle Daten löschen')];
 }
 
 // ---------- Rahmen ----------
 const NAV = [['heute', 'Heute', 'M4 18h16M7 18a5 5 0 0 1 10 0M12 5v3M4.5 10l2 2M19.5 10l-2 2'], ['eintragen', 'Eintragen', 'M12 5v14M5 12h14'], ['verlauf', 'Verlauf', 'M5 19v-6M12 19V5M19 19v-9'], ['mehr', 'Mehr', 'M5 12h.01M12 12h.01M19 12h.01']];
+// Eine neue Version wird nur geladen, wenn dabei keine Eingabe verloren geht.
+let registration = null, updateReady = false;
+function reloadIfFree() { if (updateReady && ui.view !== 'eintragen' && !ui.dirty && !$('dlg').open) { updateReady = false; location.reload(); } }
+async function searchUpdate() {
+  if (PREVIEW || !registration) return toast('Hier nicht verfügbar');
+  toast('Suche nach Update …');
+  try { await registration.update(); } catch { return toast('Suche hat nicht geklappt. Bist du online?'); }
+  if (!registration.installing && !registration.waiting && !updateReady) toast(`Version ${L.APP_VERSION} ist aktuell`);
+}
 const trail = []; // Weg zurück: von wo aus eine Unterseite geöffnet wurde, samt Scrollposition
-function show(view, tab, edit, y = 0) { ui.view = view; if (tab) ui.tab = tab; ui.edit = edit; render(); scrollTo(0, y); main.focus({ preventScroll: true }); }
+function show(view, tab, edit, y = 0) { ui.view = view; if (tab) ui.tab = tab; ui.edit = edit; render(); scrollTo(0, y); main.focus({ preventScroll: true }); reloadIfFree(); }
 function go(view, tab, edit = null) { trail.length = 0; show(view, tab, edit); }
 function open(view, tab, edit = null) { trail.push({ view: ui.view, tab: ui.tab, edit: ui.edit, y: scrollY }); show(view, tab, edit); }
 function back() { const t = trail.pop() || { view: 'verlauf', edit: null, y: 0 }; show(t.view, t.tab, t.edit, t.y); }
@@ -372,5 +382,8 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden && ui
 addEventListener('storage', () => { if (ui.view !== 'eintragen') render(); });
 if (!PREVIEW) {
   navigator.storage?.persist?.().catch(() => {});
-  navigator.serviceWorker?.register('sw.js').catch(() => {});
+  const sw = navigator.serviceWorker, hadOld = !!sw?.controller;
+  sw?.register('sw.js').then((r) => { registration = r; }).catch(() => {});
+  sw?.addEventListener('controllerchange', () => { if (hadOld) { updateReady = true; reloadIfFree(); } });
+  document.addEventListener('visibilitychange', () => { if (document.hidden) return; reloadIfFree(); registration?.update().catch(() => {}); });
 }

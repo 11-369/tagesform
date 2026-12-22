@@ -56,7 +56,7 @@ await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(
 await nav('Eintragen'); await tap('Training'); await pick('sport', 'rad'); await p.fill('#std', '2'); await p.fill('#mins', '4'); await p.fill('#km', '35,2'); await p.fill('#hm', '480'); await pick('effort', 4); await tap('Speichern'); await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(); await has('ca. 1.150'); ok('Kalorien geschätzt: 6,8 × 81,5 × 2,07'); await nav('Verlauf'); await has('Bestwerte auf dem Rad'); await tap('Monat'); await has('35 km'); ok('Fahrt von Hand mit Kilometern, Summen und Bestwerten');
 
 await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await ctx.setOffline(true); await new Promise((r) => server.close(r) || server.closeAllConnections());
-await p.reload(); await has('Heute eher locker'); await nav('Verlauf'); await has('Belastung pro Woche'); ok('Öffnet ohne Internet'); await ctx.setOffline(false);
+await p.reload(); await has('Heute eher locker'); await nav('Verlauf'); await has('Belastung pro Woche'); ok('Öffnet ohne Internet'); await nav('Mehr'); await has('Du nutzt Version'); await ctx.setOffline(false);
 const block = await p.evaluate(() => fetch('https://example.com/?x=1').then(() => 'offen', () => 'gesperrt')); assert.equal(block, 'gesperrt');
 assert.deepEqual(reqs.filter((r) => !/^GET (http:\/\/localhost|blob:)/.test(r) && !r.includes('example.com')), []); assert.deepEqual(hits.filter((h) => !/^GET \/app\/[\w./-]*$/.test(h)), []); ok('Keine Einträge ins Netz, Senden ist gesperrt');
 assert.deepEqual(errors.filter((e) => !/example\.com|Content Security Policy/.test(e)), []);
