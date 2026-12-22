@@ -1,0 +1,58 @@
+// Ablauf im echten Browser: node tests/browser.mjs [Ordner für Bilder]
+import { createServer } from 'node:http';
+import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import assert from 'node:assert/strict';
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+const root = new URL('..', import.meta.url), types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
+const hits = [];
+const server = createServer(async (q, r) => { const p = q.url.split('?')[0].replace(/^\/app\//, '') || 'index.html'; hits.push(q.method + ' ' + q.url);
+  try { const b = await readFile(new URL(p, root)); r.writeHead(200, { 'content-type': types[p.split('.').pop()] || 'text/plain' }); r.end(b); } catch { r.writeHead(404); r.end(); } });
+await new Promise((ok) => server.listen(0, ok));
+const url = `http://localhost:${server.address().port}/app/`, shots = process.argv[2], tmp = await mkdtemp(tmpdir() + '/tf-');
+const b = await chromium.launch(), ctx = await b.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, locale: 'de-DE', timezoneId: 'Europe/Berlin' });
+const p = await ctx.newPage(); p.setDefaultTimeout(5000); const errors = [], reqs = [];
+p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && errors.push(m.text())); ctx.on('request', (r) => reqs.push(r.method() + ' ' + r.url()));
+const ok = (t) => console.log('ok  ', t), shot = (n) => shots && p.screenshot({ path: `${shots}/${n}.png` });
+const tap = (t) => p.getByRole('button', { name: t, exact: true }).click(), pick = (n, v) => p.locator(`#${n}-${v}`).check({ force: true }), has = (t) => p.getByText(t).first().waitFor({ timeout: 3000 });
+const nav = (t) => p.locator('nav').getByRole('button', { name: t }).click();
+await p.goto(url); await has('Wie war deine Nacht?'); await shot('leer'); ok('Start ohne Daten');
+
+await tap('Morgen-Check'); await tap('Speichern'); await has('Bitte gib die Dauer'); ok('Leeres Formular wird erklärt');
+await p.fill('#std', '5'); await p.fill('#mins', '30'); await pick('quality', 2); await pick('feel', 4); await p.fill('#weight', '81,5'); await tap('Speichern');
+await has('Heute eher locker'); await has('unter 6 Stunden'); ok('Morgen-Check ergibt Hinweis mit Grund');
+
+await tap('Training'); await pick('sport', 'tennis'); await p.fill('#std', '2'); await pick('effort', 7); await pick('power', 4); await p.fill('#note', '<img src=x onerror="document.title=1">'); await shot('training'); await tap('Speichern');
+await has('Belastung 840'); assert.equal(await p.title(), 'Tagesform'); ok('Training 120 × 7 = 840, Notiz bleibt Text');
+
+await nav('Eintragen'); await tap('Strava-Datei');
+const t0 = Date.now() - 864e5 * 2, day = new Date(t0).toLocaleDateString('sv', { timeZone: 'Europe/Berlin' });
+let pts = ''; for (let s = 0; s <= 3600; s += 5) pts += `<trkpt lat="${50 + (s * 5) / 111195}" lon="8"><ele>${100 + s / 20}</ele><time>${new Date(t0 + s * 1000).toISOString()}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>140</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>`;
+const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>Privat</name><type>cycling</type><trkseg>${pts}</trkseg></trk></gpx>`;
+await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from('<gpx><trk>') }); await has('keine lesbare GPX-Datei');
+await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('18 km'); await has('Puls im Schnitt 140');
+assert.equal(await p.inputValue('#date'), day); assert.equal(await p.inputValue('#std'), '1'); await shot('datei'); await pick('effort', 5); await tap('Speichern'); await has('Belastung 300');
+await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await pick('effort', 5); await tap('Speichern'); await has('Schon eingetragen?'); await tap('Abbrechen');
+const raw = await p.evaluate(() => localStorage.getItem('tagesform.daten')); assert.equal(JSON.parse(raw).workouts.length, 2); assert.ok(!/"lat"|Privat|50\.0/.test(raw)); ok('GPX: gelesen, kaputte Datei erklärt, Doppelung erkannt, keine Route gespeichert');
+
+await nav('Verlauf'); await p.locator('.row', { hasText: 'Tennis' }).click(); assert.equal(await p.locator('#effort-7').isChecked(), true); await pick('effort', 8); await tap('Speichern'); await has('960'); ok('Eintrag ändern');
+await p.reload(); await has('Heute eher locker'); ok('Daten nach Neustart noch da');
+
+await nav('Mehr'); const before = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten')));
+await p.evaluate(() => { navigator.canShare = () => false; }); const [dl] = await Promise.all([p.waitForEvent('download'), tap('Sicherung speichern')]); const f = tmp + '/s.json'; await dl.saveAs(f);
+await tap('Alle Daten löschen'); await tap('Alles löschen'); await has('Wie war deine Nacht?'); assert.equal(await p.evaluate(() => localStorage.length), 0);
+await nav('Mehr'); await p.setInputFiles('#restore', { name: 'a.json', mimeType: 'application/json', buffer: Buffer.from('{}') }); await has('keine Sicherung aus Tagesform');
+await p.setInputFiles('#restore', f); await tap('Ersetzen'); await has('Heute eher locker');
+const after = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten'))); assert.deepEqual([after.checkins, after.workouts], [before.checkins, before.workouts]); ok('Sichern, alles löschen, einspielen: alles wie vorher');
+
+await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad' }).click(); await tap('Dieses Training löschen'); await tap('Löschen'); await has('Verlauf'); assert.equal(await p.locator('.row', { hasText: 'Rad' }).count(), 0); ok('Eintrag löschen');
+
+await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await ctx.setOffline(true); await new Promise((r) => server.close(r) || server.closeAllConnections());
+await p.reload(); await has('Heute eher locker'); await nav('Verlauf'); await has('Belastung pro Woche'); ok('Öffnet ohne Internet'); await ctx.setOffline(false);
+const block = await p.evaluate(() => fetch('https://example.com/?x=1').then(() => 'offen', () => 'gesperrt')); assert.equal(block, 'gesperrt');
+assert.deepEqual(reqs.filter((r) => !/^GET (http:\/\/localhost|blob:)/.test(r) && !r.includes('example.com')), []); assert.deepEqual(hits.filter((h) => !/^GET \/app\/[\w./-]*$/.test(h)), []); ok('Keine Einträge ins Netz, Senden ist gesperrt');
+assert.deepEqual(errors.filter((e) => !/example\.com|Content Security Policy/.test(e)), []);
+
+for (const w of [320, 390, 1280]) { await p.setViewportSize({ width: w, height: 800 }); for (const v of ['Heute', 'Eintragen', 'Verlauf', 'Mehr']) { await nav(v); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${v} zu breit bei ${w}`); } } ok('Passt auf 320, 390 und 1280 px');
+await b.close();

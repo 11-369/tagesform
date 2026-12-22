@@ -1,0 +1,2 @@
+{ "name": "tagesform", "version": "1.0.0", "private": true, "type": "module",
+  "scripts": { "test": "node --test tests/logic.test.js tests/store.test.js tests/version.test.js && node tests/browser.mjs", "version-sw": "node tools/version.mjs" } }

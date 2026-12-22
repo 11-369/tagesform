@@ -1,0 +1,56 @@
+// GPX lesen. Koordinaten werden nur zum Rechnen benutzt und nicht zurückgegeben.
+import { isoDate } from './logic.js';
+
+const rad = (x) => (x * Math.PI) / 180;
+export function haversine(a, b) {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 12742000 * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+export function parseGpx(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length || doc.documentElement.localName !== 'gpx')
+    throw new Error('Das ist keine lesbare GPX-Datei. Bitte exportiere die Fahrt noch einmal mit „Export GPX“.');
+  const first = (el, name) => el.getElementsByTagNameNS('*', name)[0]?.textContent.trim();
+  const num = (s) => (s === undefined || s === '' || !isFinite(Number(s)) ? null : Number(s));
+  const segments = [...doc.getElementsByTagNameNS('*', 'trkseg')].map((seg) =>
+    [...seg.getElementsByTagNameNS('*', 'trkpt')].map((p) => ({
+      lat: num(p.getAttribute('lat') ?? ''), lon: num(p.getAttribute('lon') ?? ''), t: Date.parse(first(p, 'time') || ''),
+      ele: num(first(p, 'ele')), hr: num(first(p, 'hr')),
+    })).filter((p) => p.lat !== null && p.lon !== null && !isNaN(p.t)));
+  const trk = doc.getElementsByTagNameNS('*', 'trk')[0];
+  return summarize(segments, trk ? first(trk, 'type') : '');
+}
+
+export function summarize(segments, type = '') {
+  const all = segments.flat();
+  if (all.length < 2) throw new Error('In dieser Datei sind keine Zeiten aufgezeichnet. Sie enthält wohl nur eine geplante Route und keine gefahrene.');
+  let moving = 0, dist = 0, climb = 0, hrSum = 0, hrTime = 0, hasEle = false;
+  for (const seg of segments) {
+    let from = 0, d = 0, low = null;
+    for (let i = 0; i < seg.length; i++) {
+      const p = seg[i];
+      if (p.ele !== null) { // erst ab 3 m Anstieg zählen, damit Messrauschen nicht mitzählt
+        hasEle = true;
+        if (low === null || p.ele < low) low = p.ele;
+        else if (p.ele - low >= 3) { climb += p.ele - low; low = p.ele; }
+      }
+      if (!i) continue;
+      const q = seg[i - 1], step = (p.t - q.t) / 1000;
+      if (step <= 0) continue;
+      if (p.hr !== null && p.hr >= 25 && p.hr <= 250) { const w = Math.min(step, 30); hrSum += p.hr * w; hrTime += w; }
+      d += haversine(q, p);
+      const dt = (p.t - seg[from].t) / 1000;
+      if (dt >= 5 || i === seg.length - 1) { // unter 0,8 m/s gilt als Pause
+        if (dt > 0 && d / dt >= 0.8) { moving += dt; dist += d; }
+        from = i; d = 0;
+      }
+    }
+  }
+  if (moving < 60) throw new Error('In dieser Datei ist weniger als eine Minute Bewegung aufgezeichnet.');
+  const start = new Date(Math.min(...segments.filter((s) => s.length).map((s) => s[0].t)));
+  const t = (type || '').toLowerCase();
+  const sport = /cycl|bik|ride|gravel|rad|^1$/.test(t) || !t ? 'rad' : /tennis/.test(t) ? 'tennis' : 'sonstiges';
+  return { start: start.toISOString(), date: isoDate(start), min: Math.round(moving / 60), sport,
+    distanceKm: Math.round(dist / 100) / 10, elevM: hasEle ? Math.round(climb) : null, avgHr: hrTime ? Math.round(hrSum / hrTime) : null };
+}

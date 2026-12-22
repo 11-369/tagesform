@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#19110e">
+<meta name="apple-mobile-web-app-title" content="Tagesform">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Tagesform</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="main" tabindex="-1"><noscript>Tagesform braucht JavaScript.</noscript></main>
+<nav id="nav" aria-label="Bereiche"></nav>
+<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="dlg" aria-labelledby="dlg-t"><h2 id="dlg-t"></h2><p id="dlg-p"></p><div class="pair"><button id="dlg-no" class="quiet">Abbrechen</button><button id="dlg-yes"></button></div></dialog>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
