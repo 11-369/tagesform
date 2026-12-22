@@ -16,7 +16,7 @@ export function parseGpx(text) {
   const segments = [...doc.getElementsByTagNameNS('*', 'trkseg')].map((seg) =>
     [...seg.getElementsByTagNameNS('*', 'trkpt')].map((p) => ({
       lat: num(p.getAttribute('lat') ?? ''), lon: num(p.getAttribute('lon') ?? ''), t: Date.parse(first(p, 'time') || ''),
-      ele: num(first(p, 'ele')), hr: num(first(p, 'hr')),
+      ele: num(first(p, 'ele')), hr: num(first(p, 'hr')), cad: num(first(p, 'cad')), temp: num(first(p, 'atemp')), watt: num(first(p, 'power') ?? first(p, 'PowerInWatts')),
     })).filter((p) => p.lat !== null && p.lon !== null && !isNaN(p.t)));
   const trk = doc.getElementsByTagNameNS('*', 'trk')[0];
   return summarize(segments, trk ? first(trk, 'type') : '');
@@ -25,7 +25,9 @@ export function parseGpx(text) {
 export function summarize(segments, type = '') {
   const all = segments.flat();
   if (all.length < 2) throw new Error('In dieser Datei sind keine Zeiten aufgezeichnet. Sie enthält wohl nur eine geplante Route und keine gefahrene.');
-  let moving = 0, dist = 0, climb = 0, hrSum = 0, hrTime = 0, hasEle = false;
+  let moving = 0, dist = 0, climb = 0, hasEle = false;
+  const avg = {}, note = (k, v, a, b, step) => { if (v == null || v < a || v > b) return; const m = (avg[k] ??= [0, 0]), w = Math.min(step, 30); m[0] += v * w; m[1] += w; };
+  const mean = (k) => (avg[k] ? Math.round(avg[k][0] / avg[k][1]) : null);
   for (const seg of segments) {
     let from = 0, d = 0, low = null;
     for (let i = 0; i < seg.length; i++) {
@@ -38,7 +40,7 @@ export function summarize(segments, type = '') {
       if (!i) continue;
       const q = seg[i - 1], step = (p.t - q.t) / 1000;
       if (step <= 0) continue;
-      if (p.hr !== null && p.hr >= 25 && p.hr <= 250) { const w = Math.min(step, 30); hrSum += p.hr * w; hrTime += w; }
+      note('hr', p.hr, 25, 250, step); note('cad', p.cad, 1, 250, step); note('temp', p.temp, -50, 60, step); note('watt', p.watt, 0, 3000, step); // Trittfrequenz ohne Rollen
       d += haversine(q, p);
       const dt = (p.t - seg[from].t) / 1000;
       if (dt >= 5 || i === seg.length - 1) { // unter 0,8 m/s gilt als Pause
@@ -64,5 +66,5 @@ export function summarize(segments, type = '') {
   const sport = /cycl|bik|ride|gravel|rad|^1$/.test(t) || !t ? 'rad' : /tennis/.test(t) ? 'tennis' : 'sonstiges';
   return { start: start.toISOString(), date: isoDate(start), min: Math.round(moving / 60), sport,
     movingS: Math.round(moving), elapsedS: Math.round((all.reduce((m, p) => Math.max(m, p.t), 0) - start) / 1000), maxKmh: maxMs ? Math.round(maxMs * 36) / 10 : null, maxHr: maxHr ? Math.round(maxHr) : null,
-    distanceKm: Math.round(dist / 10) / 100, elevM: hasEle ? Math.round(climb) : null, avgHr: hrTime ? Math.round(hrSum / hrTime) : null };
+    distanceKm: Math.round(dist / 10) / 100, elevM: hasEle ? Math.round(climb) : null, avgHr: mean('hr'), cadence: mean('cad'), tempC: mean('temp'), watts: mean('watt') };
 }

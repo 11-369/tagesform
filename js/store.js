@@ -23,7 +23,8 @@ export function cleanWorkout(w) {
     elevM: opt(w.elevM, (x) => isNum(x, 0, 50000)), avgHr: opt(w.avgHr, (x) => isNum(x, 25, 250)),
     // seit Version 1.1, in älteren Einträgen einfach nicht vorhanden
     maxHr: opt(w.maxHr, (x) => isNum(x, 25, 250)), movingS: opt(w.movingS, (x) => isInt(x, 1, 172800)), elapsedS: opt(w.elapsedS, (x) => isInt(x, 1, 2592000)),
-    maxKmh: opt(w.maxKmh, (x) => isNum(x, 0, 200)), kcal: opt(w.kcal, (x) => isInt(x, 0, 30000)) };
+    maxKmh: opt(w.maxKmh, (x) => isNum(x, 0, 200)), kcal: opt(w.kcal, (x) => isInt(x, 0, 30000)),
+    cadence: opt(w.cadence, (x) => isNum(x, 0, 250)), tempC: opt(w.tempC, (x) => isNum(x, -50, 60)), watts: opt(w.watts, (x) => isNum(x, 0, 3000)) };
 }
 export function cleanData(d) {
   if (!d || d.app !== 'tagesform' || !Array.isArray(d.checkins) || !Array.isArray(d.workouts)) bad('Das ist keine Sicherung aus Tagesform.');

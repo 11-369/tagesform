@@ -86,3 +86,16 @@ test('Bestwerte: Schnitt erst ab 10 km', () => {
   const b = L.rideBests({ workouts: [ride('2026-12-01', 9, 600, 10), ride('2026-12-02', 50, 9000, 700), ride('2026-12-03', 20, 2880, 100)] });
   assert.equal(b.km.value, 50); assert.equal(b.hm.value, 700); assert.equal(b.kmh.w.distanceKm, 20); assert.equal(L.rideBests({ workouts: [] }).km, null);
 });
+test('Kalorien: Schätzung, eigener Wert, fehlende Angaben, Geschwindigkeitsstufen', () => {
+  const kg = [{ date: '2026-12-01', weight: 80 }, { date: '2026-12-20', weight: 82 }, { date: D, weight: null }];
+  const r = L.calories(ride(D, 35.2, 7445, 480), kg); assert.equal(r.met, 6.8); assert.equal(r.kg, 82); assert.equal(r.value, 1150); // 6,8 × 82 × 2,068 = 1153,1
+  assert.equal(L.calories(ride('2026-12-05', 35.2, 7445, 0), kg).kg, 80); assert.equal(L.calories(ride('2026-11-05', 35.2, 7445, 0), kg).kg, 80);
+  assert.deepEqual(L.calories({ ...ride(D, 35, 7445, 0), kcal: 900 }, []), { value: 900, own: true });
+  assert.equal(L.calories(ride(D, 35, 7445, 0), []).missing, 'kg'); assert.equal(L.calories(ride(D, null, 7445, 0), kg).missing, 'km'); assert.equal(L.calories(wo(D, 60, 5, { sport: 'sonstiges' }), kg).missing, 'sport');
+  assert.deepEqual([16, 16.2, 19.4, 22.6, 25.8, 32.3].map((v) => L.calories(ride(D, v, 3600, 0), kg).met), [4, 6.8, 8, 10, 12, 16.8]);
+  assert.equal(L.calories(wo(D, 120, 7), kg).value, 1310); assert.equal(L.calories(wo(D, 60, 6, { sport: 'kraft' }), kg).met, 3.5);
+});
+test('GPX: Trittfrequenz ohne Rollen, Leistung mit Nullen, Temperatur', () => {
+  const t0 = Date.parse('2026-12-20T09:00:00Z'), pts = Array.from({ length: 201 }, (_, s) => ({ lat: 50 + (s * 5) / 111195, lon: 8, t: t0 + s * 1000, ele: null, hr: null, cad: s % 2 ? 80 : 0, watt: s % 2 ? 200 : 0, temp: 12 }));
+  const r = summarize([pts]); assert.deepEqual([r.cadence, r.watts, r.tempC, r.avgHr], [80, 100, 12, null]);
+});

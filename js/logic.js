@@ -26,6 +26,26 @@ export const fmtNum = (n, digits = 0) => n.toLocaleString('de-DE', { maximumFrac
 export const fmtHms = (s) => `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(Math.round(s) % 60)} h`;
 export const rideSeconds = (w) => w.movingS ?? w.min * 60;
 export const avgKmh = (w) => (w.distanceKm ? w.distanceKm / (rideSeconds(w) / 3600) : null);
+/** MET-Werte aus dem 2024 Adult Compendium of Physical Activities (pacompendium.com). Rad: [unter mph, MET]. */
+const RIDE_MET = [[10, 4], [12, 6.8], [14, 8], [16, 10], [20, 12], [Infinity, 16.8]];
+const HARD = 7; // eigene Zuordnung: ab Anstrengung 7 gilt der Wert für intensives Training
+const SPORT_MET = { tennis: [6.8, 8], kraft: [3.5, 6] };
+/** Kalorien: eigener Wert geht vor, sonst Schätzung MET × kg × Stunden. missing sagt, was für die Schätzung fehlt. */
+export function calories(w, checkins) {
+  if (w.kcal != null) return { value: w.kcal, own: true };
+  let met;
+  if (w.sport === 'rad') {
+    const v = avgKmh(w);
+    if (!v) return { missing: 'km' };
+    met = RIDE_MET.find(([mph]) => v / 1.609344 < mph)[1];
+  } else if (SPORT_MET[w.sport]) met = SPORT_MET[w.sport][w.effort >= HARD ? 1 : 0];
+  else return { missing: 'sport' };
+  const kgs = checkins.filter((c) => c.weight != null).sort((a, b) => a.date.localeCompare(b.date));
+  const c = kgs.filter((x) => x.date <= w.date).at(-1) || kgs[0]; // letztes Gewicht vor dem Training, sonst das erste danach
+  if (!c) return { missing: 'kg' };
+  const hours = (w.sport === 'rad' ? rideSeconds(w) : w.min * 60) / 3600;
+  return { value: Math.round((met * c.weight * hours) / 10) * 10, own: false, met, kg: c.weight, kgDate: c.date, hours };
+}
 export const BEST_MIN_KM = 10;
 
 const addMonths = (s, n) => { const i = Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7)) - 1 + n; return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}-01`; };

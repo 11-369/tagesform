@@ -28,10 +28,10 @@ await has('Belastung 840'); assert.equal(await p.title(), 'Tagesform'); ok('Trai
 
 await nav('Eintragen'); await tap('Strava-Datei');
 const t0 = Date.now() - 864e5 * 2, day = new Date(t0).toLocaleDateString('sv', { timeZone: 'Europe/Berlin' });
-let pts = ''; for (let s = 0; s <= 3600; s += 5) pts += `<trkpt lat="${50 + (s * 5) / 111195}" lon="8"><ele>${100 + s / 20}</ele><time>${new Date(t0 + s * 1000).toISOString()}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>140</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions></trkpt>`;
+let pts = ''; for (let s = 0; s <= 3600; s += 5) pts += `<trkpt lat="${50 + (s * 5) / 111195}" lon="8"><ele>${100 + s / 20}</ele><time>${new Date(t0 + s * 1000).toISOString()}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:atemp>9</gpxtpx:atemp><gpxtpx:hr>140</gpxtpx:hr><gpxtpx:cad>78</gpxtpx:cad></gpxtpx:TrackPointExtension><power>150</power></extensions></trkpt>`;
 const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>Privat</name><type>cycling</type><trkseg>${pts}</trkseg></trk></gpx>`;
 await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from('<gpx><trk>') }); await has('keine lesbare GPX-Datei');
-await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('18 km'); await has('Puls im Schnitt 140');
+await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('18 km'); await has('Puls im Schnitt 140'); await has('Trittfrequenz 78'); await has('150 Watt'); await has('9 °C');
 assert.equal(await p.inputValue('#date'), day); assert.equal(await p.inputValue('#std'), '1'); await shot('datei'); await p.fill('#kcal', '1.234'); await pick('effort', 5); await tap('Speichern'); await has('1.234 kcal'); await has('18 km/h'); await shot('fahrt');
 await p.evaluate(() => { const k = 'tagesform.daten', d = JSON.parse(localStorage[k]), r = d.workouts.find((x) => x.sport === 'rad'); delete r.maxKmh; delete r.elapsedS; delete r.movingS; localStorage[k] = JSON.stringify(d); });
 await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('Schon eingetragen?'); await tap('Ergänzen'); await has('Fahrt ergänzt'); await has('1.234 kcal');
@@ -49,7 +49,7 @@ await p.setInputFiles('#restore', f); await tap('Ersetzen'); await has('Heute eh
 const after = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten'))); assert.deepEqual([after.checkins, after.workouts], [before.checkins, before.workouts]); ok('Sichern, alles löschen, einspielen: alles wie vorher');
 
 await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(); await tap('Löschen'); await tap('Endgültig löschen'); await has('Verlauf'); assert.equal(await p.locator('.row', { hasText: 'Rad,' }).count(), 0); ok('Eintrag löschen');
-await nav('Eintragen'); await tap('Training'); await pick('sport', 'rad'); await p.fill('#std', '2'); await p.fill('#mins', '4'); await p.fill('#km', '35,2'); await p.fill('#hm', '480'); await pick('effort', 4); await tap('Speichern'); await nav('Verlauf'); await has('Bestwerte auf dem Rad'); await tap('Monat'); await has('35 km'); ok('Fahrt von Hand mit Kilometern, Summen und Bestwerten');
+await nav('Eintragen'); await tap('Training'); await pick('sport', 'rad'); await p.fill('#std', '2'); await p.fill('#mins', '4'); await p.fill('#km', '35,2'); await p.fill('#hm', '480'); await pick('effort', 4); await tap('Speichern'); await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(); await has('ca. 1.150 kcal'); ok('Kalorien geschätzt: 6,8 × 81,5 × 2,07'); await nav('Verlauf'); await has('Bestwerte auf dem Rad'); await tap('Monat'); await has('35 km'); ok('Fahrt von Hand mit Kilometern, Summen und Bestwerten');
 
 await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await ctx.setOffline(true); await new Promise((r) => server.close(r) || server.closeAllConnections());
 await p.reload(); await has('Heute eher locker'); await nav('Verlauf'); await has('Belastung pro Woche'); ok('Öffnet ohne Internet'); await ctx.setOffline(false);

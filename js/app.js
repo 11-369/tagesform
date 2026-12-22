@@ -146,16 +146,16 @@ function checkinForm(data) {
 
 function workoutForm(data) {
   const w = ui.edit || {}, isOld = !!w.id;
-  const facts = [w.distanceKm != null && `${L.fmtNum(w.distanceKm, 2)} km`, w.movingS && `${L.fmtHms(w.movingS)} in Bewegung`, w.elevM != null && `etwa ${L.fmtNum(w.elevM)} Höhenmeter`, w.maxKmh && `bis ${L.fmtNum(w.maxKmh, 1)} km/h`, w.avgHr != null && `Puls im Schnitt ${w.avgHr}`].filter(Boolean);
+  const facts = [w.distanceKm != null && `${L.fmtNum(w.distanceKm, 2)} km`, w.movingS && `${L.fmtHms(w.movingS)} in Bewegung`, w.elevM != null && `etwa ${L.fmtNum(w.elevM)} Höhenmeter`, w.maxKmh && `bis ${L.fmtNum(w.maxKmh, 1)} km/h`, w.avgHr != null && `Puls im Schnitt ${w.avgHr}`, w.cadence != null && `Trittfrequenz ${w.cadence}`, w.watts != null && `${w.watts} Watt`, w.tempC != null && `${w.tempC} °C`].filter(Boolean);
   const more = h('details', { open: w.sport === 'rad' || w.distanceKm != null || w.elevM != null || w.kcal != null }, h('summary', {}, h('span', {}, 'Strecke und Kalorien (freiwillig)')), h('div', {},
     field('km', 'Kilometer', h('input', { type: 'text', inputMode: 'decimal', maxLength: 8, value: w.distanceKm != null ? L.fmtNum(w.distanceKm, 2) : '' })),
     field('hm', 'Höhenmeter', h('input', { type: 'text', inputMode: 'numeric', maxLength: 7, value: w.elevM != null ? L.fmtNum(w.elevM) : '' })),
-    field('kcal', 'Kalorien, zum Beispiel aus Strava', h('input', { type: 'text', inputMode: 'numeric', maxLength: 7, value: w.kcal != null ? L.fmtNum(w.kcal) : '' }))));
+    field('kcal', 'Kalorien aus Strava (leer lassen = wird geschätzt)', h('input', { type: 'text', inputMode: 'numeric', maxLength: 7, value: w.kcal != null ? L.fmtNum(w.kcal) : '' }))));
   const f = form(async (f) => {
     const sport = need(new FormData(f).get('sport'), 'Bitte wähl eine Sportart.');
     const n = { id: w.id || S.newId(), date: readDate(f), sport, min: readDur(f, 2880), effort: need(radio(f, 'effort'), 'Wie anstrengend war es? Bitte wähl 0 bis 10.'),
       power: radio(f, 'power'), note: f.note.value.trim(), start: w.start || null, distanceKm: readNum(f, 'km', 'Kilometer', 5000), elevM: readNum(f, 'hm', 'Höhenmeter', 50000, true), kcal: readNum(f, 'kcal', 'Kalorien', 30000, true),
-      avgHr: w.avgHr ?? null, maxHr: w.maxHr ?? null, movingS: w.movingS ?? null, elapsedS: w.elapsedS ?? null, maxKmh: w.maxKmh ?? null };
+      avgHr: w.avgHr ?? null, maxHr: w.maxHr ?? null, movingS: w.movingS ?? null, elapsedS: w.elapsedS ?? null, maxKmh: w.maxKmh ?? null, cadence: w.cadence ?? null, tempC: w.tempC ?? null, watts: w.watts ?? null };
     if (n.min !== w.min) { n.movingS = null; if (n.elapsedS < n.min * 60) n.elapsedS = null; } // Dauer von Hand geändert
     if (n.start && n.date !== w.date) n.start = null;
     const twin = !isOld && !w.asNew && L.findDuplicate(getData().workouts, n);
@@ -205,6 +205,7 @@ function viewWorkout(data) {
   const w = data.workouts.find((x) => x.id === ui.edit?.id);
   if (!w) { ui.view = 'verlauf'; return viewHistory(data); }
   const v = L.avgKmh(w), file = !!w.start, time = w.movingS ? L.fmtHms(w.movingS) : L.fmtDur(w.min), dash = 'nicht erfasst', ride = w.sport === 'rad' || w.distanceKm !== null;
+  const k = L.calories(w, data.checkins), whyNot = { km: 'Für eine Schätzung fehlen die Kilometer.', kg: 'Für eine Schätzung fehlt dein Gewicht. Trag es einmal im Morgen-Check ein.', sport: 'Für „Sonstiges“ gibt es keine passende Schätzung. Du kannst den Wert unter „Bearbeiten“ eintragen.' };
   const big = (t, n) => h('div', {}, h('b', {}, n), h('span', {}, t)), src = file ? 'Aus der Datei gelesen oder von dir angepasst.' : 'Von dir eingetragen.', again = 'Lies die GPX-Datei noch einmal ein und wähl „Ergänzen“, dann kommt der Wert dazu, falls er in der Datei steht.';
   return [h('div', { className: 'top' }, h('button', { className: 'link', onclick: () => go('verlauf') }, 'Zum Verlauf'), h('h1', {}, L.SPORTS[w.sport]), h('p', { className: 'soft' }, dayLabel(w.date, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))),
     h('div', { className: 'figs' }, ride && big('Distanz', w.distanceKm !== null ? `${L.fmtNum(w.distanceKm, 2)} km` : '–'), big(w.movingS ? 'Bewegungszeit' : 'Dauer', time.replace(' h', '')), ride && big('Höhenmeter', w.elevM !== null ? `${L.fmtNum(w.elevM)} m` : '–')),
@@ -215,7 +216,12 @@ function viewWorkout(data) {
     ride && rowDetail('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, h('p', {}, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}. Unter 0,8 m/s gilt als Pause.` : again)),
     ride && w.elevM !== null && rowDetail('Höhenmeter', `${file ? 'etwa ' : ''}${L.fmtNum(w.elevM)} m`, h('p', {}, src), file && h('p', {}, 'Aus der Datei zählen Anstiege ab 3 Metern. Strava rechnet anders, kleine Abweichungen sind normal.')),
     (ride || w.avgHr) && rowDetail('Puls, Schnitt / Maximum', w.avgHr ? `${w.avgHr} / ${w.maxHr ?? '–'}` : dash, h('p', {}, w.avgHr ? 'Aus der Datei, in Schlägen pro Minute.' : 'In dieser Aufzeichnung ist kein Puls enthalten.')),
-    rowDetail('Kalorien', w.kcal !== null ? `${L.fmtNum(w.kcal)} kcal` : dash, h('p', {}, w.kcal !== null ? 'Von dir eingetragen. Ohne Leistungsmesser ist das eine Schätzung.' : 'Du kannst sie unter „Bearbeiten“ von Hand eintragen, zum Beispiel aus Strava.')),
+    ride && w.cadence !== null && rowDetail('Trittfrequenz', `${L.fmtNum(w.cadence)} pro min`, h('p', {}, 'Schnitt aus der Datei, ohne die Zeit, in der du nicht getreten hast.')),
+    ride && w.watts !== null && rowDetail('Leistung', `${L.fmtNum(w.watts)} Watt`, h('p', {}, 'Schnitt aus der Datei.')),
+    w.tempC !== null && rowDetail('Temperatur', `${L.fmtNum(w.tempC)} °C`, h('p', {}, 'Schnitt aus der Datei, vom Sensor deines Geräts.')),
+    rowDetail('Kalorien', k.missing ? dash : `${k.own ? '' : 'ca. '}${L.fmtNum(k.value)} kcal`, ...(k.missing ? [h('p', {}, whyNot[k.missing])] : k.own ? [h('p', {}, 'Von dir eingetragen.')] : [
+      h('p', {}, `Geschätzt: ${L.fmtNum(k.met, 1)} × ${L.fmtNum(k.kg, 1)} kg × ${L.fmtNum(k.hours, 2)} h, auf 10 gerundet. Gewicht vom ${dayLabel(k.kgDate, { day: 'numeric', month: 'numeric', year: 'numeric' })}.`),
+      h('p', {}, `Der Faktor ${L.fmtNum(k.met, 1)} kommt aus einer Forschungstabelle ${w.sport === 'rad' ? 'und richtet sich nach deinem Schnitt. Höhenmeter und Untergrund zählen nicht mit.' : 'und richtet sich nach deiner Anstrengung.'} Der echte Wert kann deutlich abweichen. Trägst du den Wert aus Strava ein, gilt der.`)])),
     w.power && rowDetail('Kraft', `${w.power} von 5`, h('p', {}, 'Deine eigene Einschätzung.')),
     w.note && h('div', { className: 'note' }, h('p', {}, w.note)),
     h('div', { className: 'pair' }, h('button', { onclick: () => go('eintragen', 'training', w) }, 'Bearbeiten'), h('button', { className: 'quiet', onclick: () => removeWorkout(w) }, 'Löschen'))];
@@ -302,7 +308,9 @@ function viewMore(data) {
       h('li', {}, `Schlaf mindestens ${R.sleepDrop / 60} Stunde unter deinem Schnitt der letzten ${R.sleepWindow} Tage. Bei weniger als ${R.sleepMinEntries} früheren Nächten: unter ${R.sleepFloor / 60} Stunden.`), h('li', {}, 'Gefühl 1 oder 2 von 5.'),
       h('li', {}, `Belastung gestern über dem 1,5-Fachen deines üblichen Trainingstags der ${R.loadWindow} Tage davor. Erst ab ${R.loadMinDays} Trainingstagen.`)),
       h('p', {}, 'Kein Punkt: nichts spricht gegen Training. Ein Punkt: eher locker. Zwei oder drei: besser erholen.'), h('p', {}, 'Die Grenzwerte sind Startwerte und kein wissenschaftlicher Standard. Bei Beschwerden frag bitte eine Ärztin oder einen Arzt.'))),
-    h('details', {}, h('summary', {}, h('span', {}, 'Radfahrten')), h('div', {}, h('p', {}, 'Tempo im Schnitt: Kilometer ÷ Stunden in Bewegung. Pausen: verstrichene Zeit − Bewegungszeit.'), h('p', {}, `Der schnellste Schnitt zählt erst ab ${L.BEST_MIN_KM} km. Höhenmeter und Höchsttempo aus GPS-Daten sind ungefähr.`), h('p', {}, 'Kalorien trägst du selbst ein, Tagesform schätzt sie nicht.'))),
+    h('details', {}, h('summary', {}, h('span', {}, 'Radfahrten')), h('div', {}, h('p', {}, 'Tempo im Schnitt: Kilometer ÷ Stunden in Bewegung. Pausen: verstrichene Zeit − Bewegungszeit.'), h('p', {}, `Der schnellste Schnitt zählt erst ab ${L.BEST_MIN_KM} km. Höhenmeter und Höchsttempo aus GPS-Daten sind ungefähr.`), h('p', {}, 'Puls, Trittfrequenz, Leistung und Temperatur erscheinen nur, wenn dein Gerät sie aufgezeichnet hat.'))),
+    h('details', {}, h('summary', {}, h('span', {}, 'Kalorien')), h('div', {}, h('p', {}, 'Geschätzt: Faktor × Gewicht × Stunden. Die Faktoren stammen aus dem „2024 Adult Compendium of Physical Activities“ (pacompendium.com).'),
+      h('p', {}, 'Rad nach Schnitt: unter 16,1 km/h 4,0 · bis 19,3 km/h 6,8 · bis 22,5 km/h 8,0 · bis 25,7 km/h 10,0 · bis 32,2 km/h 12,0 · darüber 16,8.'), h('p', {}, 'Tennis 6,8, ab Anstrengung 7: 8,0. Krafttraining 3,5, ab Anstrengung 7: 6,0. Die Grenze bei Anstrengung 7 ist unser Startwert.'), h('p', {}, 'Das ist eine grobe Orientierung, der Ruheverbrauch ist enthalten. Dein eigener Eintrag geht immer vor.'))),
     h('h2', {}, 'Deine Daten'), h('p', { className: 'soft' }, 'Tagesform sendet keine Einträge ins Internet, nutzt keine fremden Dienste und zählt keine Besuche.'),
     h('button', { className: 'link', onclick: async () => { if (await ask('Wirklich alles löschen?', 'Alle Einträge auf diesem Gerät werden entfernt. Ohne Sicherung lässt sich das nicht rückgängig machen.', 'Alles löschen', true)) { S.wipeData(); ui.rescued = false; toast('Alles gelöscht'); go('heute'); } } }, 'Alle Daten löschen')];
 }
