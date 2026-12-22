@@ -4,6 +4,7 @@ import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { execFileSync } from 'node:child_process';
+import { makeFit } from './fit-datei.mjs';
 import assert from 'node:assert/strict';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const root = new URL('..', import.meta.url), types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
@@ -27,7 +28,7 @@ await has('Heute eher locker'); await has('unter 6 Stunden'); ok('Morgen-Check e
 await tap('Training'); await pick('sport', 'tennis'); await p.fill('#std', '2'); await pick('effort', 7); await pick('power', 4); await p.fill('#note', '<img src=x onerror="document.title=1">'); await shot('training'); await tap('Speichern');
 await has('Belastung 840'); assert.equal(await p.title(), 'Tagesform'); ok('Training 120 × 7 = 840, Notiz bleibt Text');
 
-await nav('Eintragen'); await tap('Strava-Datei');
+await nav('Eintragen'); await tap('Datei');
 const t0 = Date.now() - 864e5 * 2, day = new Date(t0).toLocaleDateString('sv', { timeZone: 'Europe/Berlin' });
 let pts = ''; for (let s = 0; s <= 3600; s += 5) pts += `<trkpt lat="${50 + (s * 5) / 111195}" lon="8"><ele>${100 + s / 20}</ele><time>${new Date(t0 + s * 1000).toISOString()}</time><extensions><gpxtpx:TrackPointExtension><gpxtpx:atemp>9</gpxtpx:atemp><gpxtpx:hr>140</gpxtpx:hr><gpxtpx:cad>78</gpxtpx:cad></gpxtpx:TrackPointExtension><power>150</power></extensions></trkpt>`;
 const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>Privat</name><type>cycling</type><trkseg>${pts}</trkseg></trk></gpx>`;
@@ -35,7 +36,7 @@ await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buf
 await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('18 km'); await has('Puls im Schnitt 140'); await has('Trittfrequenz 78'); await has('150 Watt'); await has('9 °C');
 assert.equal(await p.inputValue('#date'), day); assert.equal(await p.inputValue('#std'), '1'); await shot('datei'); await p.fill('#kcal', '1.234'); await p.fill('#vmax', '54'); await pick('effort', 5); await tap('Speichern'); await has('1.234'); await has('18 km/h'); await has('Spitze zwischen zwei Punkten'); await shot('fahrt');
 await p.evaluate(() => { const k = 'tagesform.daten', d = JSON.parse(localStorage[k]), r = d.workouts.find((x) => x.sport === 'rad'); delete r.maxKmh; delete r.peakKmh; delete r.elapsedS; delete r.movingS; localStorage[k] = JSON.stringify(d); });
-await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('Schon eingetragen?'); await tap('Ergänzen'); await has('Fahrt ergänzt'); await has('1.234');
+await nav('Eintragen'); await tap('Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('Schon eingetragen?'); await tap('Ergänzen'); await has('Fahrt ergänzt'); await has('1.234');
 { const r = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts.find((x) => x.sport === 'rad')); assert.deepEqual([r.kcal, r.effort, r.elapsedS, r.maxKmh, r.peakKmh, r.stravaKmh], [1234, 5, 3600, 18, 18, 54]); }
 const raw = await p.evaluate(() => localStorage.getItem('tagesform.daten')); assert.equal(JSON.parse(raw).workouts.length, 2); assert.ok(!/"lat"|Privat|50\.0/.test(raw)); ok('GPX: gelesen, kaputte Datei erklärt, Doppelung erkannt, keine Route gespeichert');
 
@@ -50,9 +51,21 @@ await p.reload(); await has('Heute eher locker'); ok('Daten nach Neustart noch d
   const w = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts.find((x) => x.sport === 'rad')), de = (d) => { const z = (n) => String(n).padStart(2, '0'); return `${z(d.getUTCDate())}.${z(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}, ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`; };
   const csv = `Aktivitäts-ID,Aktivitätsdatum,Name der Aktivität,Aktivitätsart,Verstrichene Zeit,Distanz,Verstrichene Zeit,Bewegungszeit,Distanz,Höchstgeschw.,Höhenzunahme,Kalorien\n1,"${de(new Date(w.start))}",Privat,Radfahrt,6610,"24,36",6610,4344,24360,15,310,640\n2,"${de(new Date(Date.parse(w.start) - 5 * 864e5))}",Privat,Radfahrt,8000,"35,2",8000,7000,35200,16,480,\n`;
   const dir = await mkdtemp(tmpdir() + '/tz-'); await writeFile(dir + '/activities.csv', csv); execFileSync('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED); z.writestr("media/foto.txt","x"*200000); z.write(sys.argv[1],"activities.csv"); z.close()', dir + '/activities.csv', dir + '/export.zip']);
-  await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', dir + '/export.zip'); await has('angepasst werden: 1. Neue: 1.'); await has('24,36 km, 1:12:24 h, 310 Höhenmeter, max. 54 km/h'); await shot('export'); await tap('Übernehmen'); await has('Anstrengung fehlt');
+  await nav('Eintragen'); await tap('Datei'); await p.setInputFiles('#gpx', dir + '/export.zip'); await has('angepasst werden: 1. Neue: 1.'); await has('24,36 km, 1:12:24 h, 310 Höhenmeter, max. 54 km/h'); await shot('export'); await tap('Übernehmen'); await has('Anstrengung fehlt');
   const all = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts), a = all.find((x) => x.id === w.id); assert.deepEqual([a.distanceKm, a.elevM, a.movingS, a.stravaKmh, a.effort, a.kcal], [24.36, 310, 4344, 54, 5, 640]); assert.ok(!JSON.stringify(all).includes('Privat'));
   await p.locator('.row', { hasText: '35 km' }).last().click(); await has('57,6 km/h'); await tap('Löschen'); await tap('Endgültig löschen'); ok('Strava-Export (ZIP): Werte exakt übernommen, neue Fahrt ergänzt');
+}
+{ // FIT vom Gerät: Original aus Garmin Connect (ZIP), Werte unverändert, GPX danach überschreibt nichts
+  const t = Date.now() - 9 * 864e5, zip = (await mkdtemp(tmpdir() + '/tf-')) + '/1.zip', fit = makeFit([{ start: t, sport: 2, elapsed: 6610, timer: 4344, km: 24.36, up: 310, ms: 15, hr: 141, maxHr: 171, cad: 80, kcal: 640 }]);
+  execFileSync('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[1],"w",zipfile.ZIP_DEFLATED); z.writestr("1_ACTIVITY.fit",sys.stdin.buffer.read()); z.close()', zip], { input: fit });
+  const last = () => p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts.find((x) => x.source === 'fit'));
+  await nav('Eintragen'); await tap('Datei'); await p.setInputFiles('#gpx', { name: 'x.fit', mimeType: '', buffer: Buffer.from(makeFit([])) }); await has('kein lesbares Training');
+  await p.setInputFiles('#gpx', zip); await has('24,36 km'); await pick('effort', 5); await tap('Speichern'); await p.waitForTimeout(200);
+  const w = await last(); assert.deepEqual([w.distanceKm, w.elevM, w.movingS, w.elapsedS, w.maxKmh, w.avgHr, w.maxHr, w.cadence, w.kcal, w.effort], [24.36, 310, 4344, 6610, 54, 141, 171, 80, 640, 5]);
+  await nav('Verlauf'); await p.locator('.row', { hasText: '24,4 km' }).last().click().catch(() => p.locator('.row', { hasText: '24 km' }).last().click()); await has('Höchsttempo laut Gerät'); await shot('fit');
+  const later = gpx.replace(/<time>([^<]+)</g, (_, x) => `<time>${new Date(Date.parse(x) - t0 + t).toISOString()}<`);
+  await nav('Eintragen'); await tap('Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(later) }); await has('die Werte vom Gerät bleiben'); await tap('Ergänzen'); await has('Fahrt ergänzt');
+  const v = await last(); assert.deepEqual([v.distanceKm, v.elevM, v.maxKmh, v.kcal, v.tempC, v.id], [24.36, 310, 54, 640, 9, w.id]); await tap('Löschen'); await tap('Endgültig löschen'); ok('FIT vom Gerät (ZIP): Werte unverändert, GPX ergänzt nur Fehlendes');
 }
 await nav('Mehr'); const before = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten')));
 await p.evaluate(() => { navigator.canShare = () => false; }); const [dl] = await Promise.all([p.waitForEvent('download'), tap('Sicherung speichern')]); const f = tmp + '/s.json'; await dl.saveAs(f);

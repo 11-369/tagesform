@@ -2,7 +2,7 @@
 import { cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 const root = new URL('..', import.meta.url).pathname, out = process.argv[2];
 mkdirSync(out + '/js', { recursive: true });
-for (const f of ['style.css', 'js/app.js', 'js/logic.js', 'js/store.js', 'js/gpx.js', 'js/strava.js', 'js/charts.js']) cpSync(root + f, `${out}/${f}`);
+for (const f of ['style.css', 'js/app.js', 'js/logic.js', 'js/store.js', 'js/gpx.js', 'js/strava.js', 'js/fit.js', 'js/charts.js']) cpSync(root + f, `${out}/${f}`);
 let html = readFileSync(root + 'index.html', 'utf8')
   .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\n/, '').replace(/<link rel="(manifest|icon|apple-touch-icon)"[^>]*>\n/g, '').replace(', viewport-fit=cover', '')
   .replace('<title>Tagesform</title>', '<title>Tagesform Vorschau</title>\n<meta name="claude:search" content="Vorschau eines Trainingstagebuchs fürs Handy mit erfundenen Beispieldaten. Man trägt Schlaf, Gefühl und Training ein und bekommt einen begründeten Tageshinweis, dazu Diagramme für Schlaf, Belastung und Gewicht. Dunkle, warme Oberfläche mit Sonnenbild. Fitness-Tagebuch, Trainingslog.">')

@@ -79,23 +79,30 @@ export function planImport(workouts, rides, newId) {
   return { update, add };
 }
 
-/** Holt eine Datei aus einem ZIP, ohne das ganze Archiv in den Speicher zu laden. */
-export async function readFromZip(file, name) {
+export const unpack = async (blob, how) => new Uint8Array(await new Response(blob.stream().pipeThrough(new DecompressionStream(how))).arrayBuffer());
+/** Holt eine Datei aus einem ZIP, ohne das ganze Archiv in den Speicher zu laden. `wanted`: Namensenden, das wichtigste zuerst. */
+export async function readFromZip(file, ...wanted) {
   const fail = () => new Error('Die ZIP-Datei ließ sich nicht lesen. Tippe sie in der App „Dateien“ an, dann entsteht ein Ordner. Wähl daraus „activities.csv“.');
   const part = async (a, b) => new DataView(await file.slice(a, b).arrayBuffer());
   const from = Math.max(0, file.size - 66000), tail = await part(from, file.size); let e = tail.byteLength - 22;
   while (e >= 0 && tail.getUint32(e, true) !== 0x06054b50) e--;
   if (e < 0) throw fail();
-  const size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true), dir = await part(at, at + size);
+  const found = {}, size = tail.getUint32(e + 12, true), at = tail.getUint32(e + 16, true), dir = await part(at, at + size);
   for (let i = 0; i + 46 <= dir.byteLength && dir.getUint32(i, true) === 0x02014b50;) {
     const n = dir.getUint16(i + 28, true), path = new TextDecoder().decode(new Uint8Array(dir.buffer, i + 46, n));
-    if (path.split('/').pop().toLowerCase() === name && !path.startsWith('__MACOSX')) {
-      const method = dir.getUint16(i + 10, true), packed = dir.getUint32(i + 20, true), pos = dir.getUint32(i + 42, true), h = await part(pos, pos + 30);
-      const start = pos + 30 + h.getUint16(26, true) + h.getUint16(28, true), body = file.slice(start, start + packed);
-      if (method === 0) return body.text();
-      try { return await new Response(body.stream().pipeThrough(new DecompressionStream('deflate-raw'))).text(); } catch { throw fail(); }
-    }
+    const base = path.split('/').pop().toLowerCase(), hit = !path.startsWith('__MACOSX') && wanted.find((x) => base.endsWith(x));
+    if (hit) (found[hit] ??= []).push(i);
     i += 46 + n + dir.getUint16(i + 30, true) + dir.getUint16(i + 32, true);
   }
-  throw new Error('In dieser ZIP-Datei ist keine „activities.csv“. Bitte nimm die Datei aus dem Strava-Datenexport.');
+  for (const type of wanted) {
+    const i = found[type]?.[0];
+    if (i !== undefined) {
+      if (found[type].length > 1) throw new Error('In dieser ZIP-Datei sind mehrere Trainings. Bitte wähl sie einzeln aus.');
+      const method = dir.getUint16(i + 10, true), packed = dir.getUint32(i + 20, true), pos = dir.getUint32(i + 42, true), h = await part(pos, pos + 30);
+      const start = pos + 30 + h.getUint16(26, true) + h.getUint16(28, true), body = file.slice(start, start + packed);
+      if (method === 0) return { type, bytes: new Uint8Array(await body.arrayBuffer()) };
+      try { return { type, bytes: await unpack(body, 'deflate-raw') }; } catch { throw fail(); }
+    }
+  }
+  throw new Error('In dieser ZIP-Datei ist weder ein Strava-Export noch eine FIT- oder GPX-Datei.');
 }

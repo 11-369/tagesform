@@ -1,7 +1,8 @@
 import * as L from './logic.js';
 import * as S from './store.js';
 import { parseGpx } from './gpx.js';
-import { parseStrava, planImport, readFromZip } from './strava.js';
+import { parseFit, isFit } from './fit.js';
+import { parseStrava, planImport, readFromZip, unpack } from './strava.js';
 import { chart, svg } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -158,7 +159,7 @@ function workoutForm(data) {
   const f = form(async (f) => {
     const sport = need(new FormData(f).get('sport'), 'Bitte wähl eine Sportart.');
     const n = { id: w.id || S.newId(), date: readDate(f), sport, min: readDur(f, 2880), effort: need(radio(f, 'effort'), 'Wie anstrengend war es? Bitte wähl 0 bis 10.'),
-      power: radio(f, 'power'), note: f.note.value.trim(), start: w.start || null, distanceKm: readNum(f, 'km', 'Kilometer', 5000), elevM: readNum(f, 'hm', 'Höhenmeter', 50000, true), stravaId: w.stravaId ?? null, stravaKmh: readNum(f, 'vmax', 'Höchsttempo', 200), kcal: readNum(f, 'kcal', 'Kalorien', 30000, true),
+      power: radio(f, 'power'), note: f.note.value.trim(), start: w.start || null, distanceKm: readNum(f, 'km', 'Kilometer', 5000), elevM: readNum(f, 'hm', 'Höhenmeter', 50000, true), stravaId: w.stravaId ?? null, source: w.source ?? null, stravaKmh: readNum(f, 'vmax', 'Höchsttempo', 200), kcal: readNum(f, 'kcal', 'Kalorien', 30000, true),
       avgHr: w.avgHr ?? null, maxHr: w.maxHr ?? null, movingS: w.movingS ?? null, elapsedS: w.elapsedS ?? null, maxKmh: w.maxKmh ?? null, peakKmh: w.peakKmh ?? null, cadence: w.cadence ?? null, tempC: w.tempC ?? null, watts: w.watts ?? null };
     if (n.min !== w.min) { n.movingS = null; if (n.elapsedS < n.min * 60) n.elapsedS = null; } // Dauer von Hand geändert
     if (n.start && n.date !== w.date) n.start = null;
@@ -176,26 +177,35 @@ function workoutForm(data) {
 
 function gpxForm() {
   const err = h('p', { className: 'err', hidden: true, role: 'alert' });
-  const inp = h('input', { type: 'file', id: 'gpx', 'aria-label': 'Strava-Datei auswählen', onchange: async () => {
+  const inp = h('input', { type: 'file', id: 'gpx', 'aria-label': 'Datei auswählen', onchange: async () => {
     const file = inp.files[0]; if (!file) return; err.hidden = true;
     try {
-      const head = await file.slice(0, 4).text();
-      if (head.startsWith('PK') || /\.csv$/i.test(file.name)) return await importStrava(head.startsWith('PK') ? await readFromZip(file, 'activities.csv') : await file.text());
-      if (file.size > 40e6) throw new Error('Die Datei ist zu groß. Eine einzelne Fahrt ist normalerweise deutlich kleiner.');
-      const n = parseGpx(await file.text()), twin = L.findDuplicate(getData().workouts, n);
-      if (twin && await ask('Schon eingetragen?', `${cap(niceDay(twin.date))} gibt es bereits ${L.SPORTS[twin.sport]} mit ${L.fmtDur(twin.min)}. ${twin.stravaId ? 'Beim Ergänzen kommen nur fehlende Werte dazu, die Werte von Strava bleiben.' : 'Beim Ergänzen kommen Dauer, Strecke, Tempo und Puls aus der Datei. Anstrengung, Kraft, Notiz und Kalorien bleiben.'}`, 'Ergänzen', false, 'Neu anlegen')) {
+      const zip = (await file.slice(0, 2).text()) === 'PK', part = zip ? await readFromZip(file, 'activities.csv', '.fit', '.fit.gz', '.gpx') : null;
+      if (!zip && file.size > 40e6) throw new Error('Die Datei ist zu groß. Eine einzelne Fahrt ist normalerweise deutlich kleiner.');
+      let bytes = part ? part.bytes : new Uint8Array(await file.arrayBuffer());
+      if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = await unpack(new Blob([bytes]), 'gzip').catch(() => { throw new Error('Die gepackte Datei ist beschädigt. Bitte lade sie noch einmal herunter.'); });
+      const text = () => new TextDecoder().decode(bytes);
+      if (part?.type === 'activities.csv' || /\.csv$/i.test(file.name)) return await importStrava(text());
+      const all = isFit(bytes) ? parseFit(bytes) : [parseGpx(text())], n = all.reduce((a, b) => (b.min > a.min ? b : a));
+      if (all.length > 1 && !(await ask('Mehrere Trainings in der Datei', `Diese Datei enthält ${all.length} Trainings. Tagesform kann nur eines davon übernehmen, und zwar das längste: ${L.SPORTS[n.sport]} mit ${L.fmtDur(n.min)}.`, 'Übernehmen'))) return render();
+      const twin = L.findDuplicate(getData().workouts, n), keep = twin && (twin.stravaId || (twin.source === 'fit' && n.source !== 'fit'));
+      if (twin && await ask('Schon eingetragen?', `${cap(niceDay(twin.date))} gibt es bereits ${L.SPORTS[twin.sport]} mit ${L.fmtDur(twin.min)}. ${keep ? `Beim Ergänzen kommen nur fehlende Werte dazu, die Werte ${twin.stravaId ? 'von Strava' : 'vom Gerät'} bleiben.` : 'Beim Ergänzen kommen Dauer, Strecke, Tempo und Puls aus der Datei. Anstrengung, Kraft, Notiz und Kalorien bleiben.'}`, 'Ergänzen', false, 'Neu anlegen')) {
         const { sport, ...values } = n;
-        S.putWorkout({ ...twin, ...Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== null && (!twin.stravaId || twin[k] === null))) }); toast('Fahrt ergänzt'); return go('fahrt', null, { id: twin.id });
+        if (twin.kcal !== null) values.kcal = null;
+        if (keep && twin.maxKmh !== null) values.source = null;
+        S.putWorkout({ ...twin, ...Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== null && (!keep || twin[k] === null))) }); toast('Fahrt ergänzt'); return go('fahrt', null, { id: twin.id });
       }
       ui.edit = { ...n, asNew: !!twin }; ui.tab = 'training'; render(); scrollTo(0, 0);
     } catch (x) { err.textContent = x.message; err.hidden = false; inp.value = ''; }
   } });
-  return [h('label', { className: 'file' }, 'Datei auswählen', inp), err, h('p', { className: 'soft small' }, h('br'), 'Hier gehen der Strava-Export (ZIP) und einzelne GPX-Dateien.'),
+  return [h('label', { className: 'file' }, 'Datei auswählen', inp), err, h('p', { className: 'soft small' }, h('br'), 'Hier gehen der Strava-Export (ZIP) und einzelne Trainings als FIT oder GPX.'),
     h('h2', {}, 'Alle Aktivitäten mit den Werten von Strava'),
     h('ol', {}, ['Öffne strava.com im Browser und melde dich an.', 'Geh über dein Profilbild zu den Einstellungen und dort zu „Mein Konto“.', 'Such den Bereich zum Herunterladen deines Kontos und fordere dort nur das Archiv an. Auf derselben Seite lässt sich das Konto auch löschen, tippe das nicht an.', 'Strava schickt dir eine E-Mail mit einem Link. Lade die ZIP-Datei und wähl sie hier aus.'].map((t) => h('li', {}, t))),
     h('p', { className: 'soft small' }, 'Übernommen werden Stravas eigene Zahlen. Deine Anstrengung und Notizen bleiben erhalten.'),
     h('h2', {}, 'Eine einzelne Fahrt als GPX'), h('p', { className: 'soft small' }, 'Tagesform berechnet die Werte hier selbst aus den GPS-Punkten. Sie können deshalb von Strava abweichen.'),
     h('ol', {}, ['Öffne strava.com im Browser, nicht in der App.', 'Öffne deine Fahrt, tippe auf die drei Punkte und wähl „Export GPX“.', 'Komm hierher zurück und wähl die Datei aus. Am iPhone liegt sie meist in „Dateien“ unter „Downloads“.'].map((t) => h('li', {}, t))),
+    h('h2', {}, 'Ein Training von Uhr oder Radcomputer (FIT)'), h('p', { className: 'soft small' }, 'FIT-Dateien kommen zum Beispiel von Garmin, COROS oder Wahoo. Hier gelten die Werte, die das Gerät selbst gespeichert hat.'),
+    h('p', { className: 'soft small' }, 'Bei Garmin: Öffne connect.garmin.com im Browser, dann das Training. Wähl im Menü beim Zahnrad „Original exportieren“. Die ZIP-Datei kannst du direkt hier auswählen.'),
     h('p', { className: 'soft small' }, 'Die Datei wird nur auf deinem Gerät gelesen. Gespeichert werden Dauer, Strecke, Höhenmeter und Puls, aber keine Route.')];
 }
 async function importStrava(text) {
@@ -207,7 +217,7 @@ async function importStrava(text) {
   S.putWorkouts([...plan.update, ...plan.add]); toast(`${plan.update.length} angepasst, ${plan.add.length} neu`); go('verlauf');
 }
 function viewEntry(data) {
-  const tabs = [['checkin', 'Morgen-Check'], ['training', 'Training'], ['datei', 'Strava-Datei']];
+  const tabs = [['checkin', 'Morgen-Check'], ['training', 'Training'], ['datei', 'Datei']];
   const editing = ui.edit?.id || (ui.tab === 'checkin' && ui.edit);
   return [h('div', { className: 'top' }, h('h1', {}, editing ? 'Eintrag ändern' : 'Eintragen')),
     !editing && h('div', { className: 'tabs' }, tabs.map(([k, t]) => h('button', { 'aria-pressed': String(ui.tab === k), onclick: () => { ui.tab = k; ui.edit = null; render(); } }, t))),
@@ -235,31 +245,31 @@ const actions = (edit, remove) => h('div', { className: 'pair' }, h('button', { 
 function viewWorkout(data) {
   const w = data.workouts.find((x) => x.id === ui.edit?.id);
   if (!w) return viewHistory(data);
-  const v = L.avgKmh(w), file = !!w.start, ride = w.sport === 'rad' || w.distanceKm !== null, dash = 'nicht erfasst', none = '–';
-  const src = w.stravaId ? 'Aus deinem Strava-Export übernommen.' : file ? 'Aus der Datei gelesen oder von dir angepasst.' : 'Von dir eingetragen.', again = 'Lies die GPX-Datei noch einmal ein und wähl „Ergänzen“, dann kommt der Wert dazu, falls er in der Datei steht.';
+  const v = L.avgKmh(w), file = !!w.start, fit = w.source === 'fit', ride = w.sport === 'rad' || w.distanceKm !== null, dash = 'nicht erfasst', none = '–';
+  const src = w.stravaId ? 'Aus deinem Strava-Export übernommen.' : fit ? 'Vom Gerät gespeichert oder von dir angepasst.' : file ? 'Aus der Datei gelesen oder von dir angepasst.' : 'Von dir eingetragen.', again = 'Lies die Datei noch einmal ein und wähl „Ergänzen“, dann kommt der Wert dazu, falls er in der Datei steht.';
   const k = L.calories(w, data.checkins), whyNot = { km: 'Für eine Schätzung fehlen die Kilometer.', kg: 'Für eine Schätzung fehlt dein Gewicht. Trag es einmal im Morgen-Check ein.', effort: 'Für eine Schätzung fehlt die Anstrengung.', sport: 'Für „Sonstiges“ gibt es keine passende Schätzung. Du kannst den Wert unter „Bearbeiten“ eintragen.' };
-  const kcal = ['Kalorien (kcal)', k.missing ? none : `${k.own ? '' : 'ca. '}${L.fmtNum(k.value)}`, ...(k.missing ? [whyNot[k.missing]] : k.own ? [w.stravaId ? 'Aus deinem Strava-Export oder von dir eingetragen. Ohne Leistungsmesser schätzt Strava diesen Wert.' : 'Von dir eingetragen.'] : [
+  const kcal = ['Kalorien (kcal)', k.missing ? none : `${k.own ? '' : 'ca. '}${L.fmtNum(k.value)}`, ...(k.missing ? [whyNot[k.missing]] : k.own ? [w.stravaId ? 'Aus deinem Strava-Export oder von dir eingetragen. Ohne Leistungsmesser schätzt Strava diesen Wert.' : fit ? 'Vom Gerät geschätzt oder von dir eingetragen.' : 'Von dir eingetragen.'] : [
     `Geschätzt: ${L.fmtNum(k.met, 1)} × ${L.fmtNum(k.kg, 1)} kg × ${L.fmtNum(k.hours, 2)} h, auf 10 gerundet. Gewicht vom ${dayLabel(k.kgDate, { day: 'numeric', month: 'numeric', year: 'numeric' })}.`,
     `Der Faktor ${L.fmtNum(k.met, 1)} kommt aus einer Forschungstabelle und richtet sich nach ${w.sport === 'rad' ? 'deinem Schnitt. Höhenmeter und Untergrund zählen nicht mit.' : 'deiner Anstrengung.'} Der echte Wert kann deutlich abweichen. Trägst du den Wert aus Strava ein, gilt der.`])];
   const effort = ['Anstrengung', w.effort === null ? none : `${w.effort} von 10`, w.effort === null ? 'Fehlt noch. Trag sie unter „Bearbeiten“ ein, wenn das Training zur Belastung zählen soll.' : 'Deine eigene Einschätzung.'], power = ['Kraft', w.power ? `${w.power} von 5` : none, w.power ? 'Deine eigene Einschätzung.' : 'Nicht eingetragen.'];
   const loadTile = ['Belastung', w.effort === null ? none : L.fmtNum(L.load(w)), w.effort === null ? 'Dafür fehlt die Anstrengung. Du kannst sie unter „Bearbeiten“ eintragen.' : `${w.min} min × Anstrengung ${w.effort} = ${L.fmtNum(L.load(w))}`];
-  const time = [w.movingS ? 'Bewegungszeit' : 'Dauer', (w.movingS ? L.fmtHms(w.movingS) : L.fmtDur(w.min)).replace(' h', ''), w.movingS ? (w.stravaId ? 'Aus deinem Strava-Export, ohne Pausen.' : 'Aus der Datei, ohne Pausen.') : src];
+  const time = [w.movingS ? 'Bewegungszeit' : 'Dauer', (w.movingS ? L.fmtHms(w.movingS) : L.fmtDur(w.min)).replace(' h', ''), w.movingS ? (w.stravaId ? 'Aus deinem Strava-Export, ohne Pausen.' : fit ? 'Vom Gerät gespeichert. Pausen fehlen darin, wenn du angehalten oder das Gerät sie erkannt hat.' : 'Aus der Datei, ohne Pausen.') : src];
   const row = (label, value, text) => rowDetail(label, value, h('p', {}, text));
   return [h('div', { className: 'top' }, h('h1', {}, L.SPORTS[w.sport]), h('p', { className: 'soft' }, longDay(w.date))),
     ...board(ride ? [
       ['Kilometer', w.distanceKm !== null ? L.fmtNum(w.distanceKm, 2) : none, w.distanceKm !== null ? src : 'Nicht erfasst.'], time,
-      ['Höhenmeter', w.elevM !== null ? L.fmtNum(w.elevM) : none, ...(w.elevM !== null ? [src, file && !w.stravaId && 'Aus der Datei zählen Anstiege ab 3 Metern. Strava rechnet anders, kleine Abweichungen sind normal.'].filter(Boolean) : ['Nicht erfasst.'])],
+      ['Höhenmeter', w.elevM !== null ? L.fmtNum(w.elevM) : none, ...(w.elevM !== null ? [src, file && !fit && !w.stravaId && 'Aus der Datei zählen Anstiege ab 3 Metern. Strava rechnet anders, kleine Abweichungen sind normal.'].filter(Boolean) : ['Nicht erfasst.'])],
       ['Schnitt (km/h)', v ? L.fmtNum(v, 1) : none, v ? `${L.fmtNum(w.distanceKm, 2)} km ÷ ${L.fmtNum(L.rideSeconds(w) / 3600, 3)} h. Pausen zählen ${w.movingS ? 'nicht mit' : 'mit, falls sie in deiner Dauer stecken'}.` : 'Dafür fehlen die Kilometer.'],
       kcal, loadTile] : [time, loadTile, kcal, effort, power, w.avgHr && ['Puls im Schnitt', String(w.avgHr), 'Aus der Datei, in Schlägen pro Minute.']]),
     w.note && h('div', { className: 'note' }, h('p', {}, w.note)),
     ride && h('h2', {}, 'Weitere Werte'),
-    ...(ride ? [(w.maxKmh || !w.stravaKmh) && row('Höchsttempo aus GPS', w.maxKmh ? `${L.fmtNum(w.maxKmh, 1)} km/h` : dash, w.maxKmh ? 'Schnellster Abschnitt über mindestens 5 Sekunden. Einzelne GPS-Fehler fallen so kaum ins Gewicht, eine ganz kurze echte Spitze wird aber etwas zu niedrig angezeigt.' : again),
+    ...(ride ? [(w.maxKmh || !w.stravaKmh) && row(fit ? 'Höchsttempo laut Gerät' : 'Höchsttempo aus GPS', w.maxKmh ? `${L.fmtNum(w.maxKmh, 1)} km/h` : dash, w.maxKmh && fit ? 'Aus der FIT-Datei, vom Gerät gespeichert.' : w.maxKmh ? 'Schnellster Abschnitt über mindestens 5 Sekunden. Einzelne GPS-Fehler fallen so kaum ins Gewicht, eine ganz kurze echte Spitze wird aber etwas zu niedrig angezeigt.' : again),
       w.stravaKmh !== null && row('Höchsttempo laut Strava', `${L.fmtNum(w.stravaKmh, 1)} km/h`, 'Aus Strava übernommen.'),
-      (w.peakKmh || !w.stravaKmh) && row('Spitze zwischen zwei Punkten', w.peakKmh ? `${L.fmtNum(w.peakKmh, 1)} km/h` : dash, w.peakKmh ? 'Schnellster Weg zwischen nur zwei GPS-Punkten der Datei. Ein einziger GPS-Sprung kann den Wert stark erhöhen. Strava rechnet ähnlich, kann aber trotzdem etwas anderes anzeigen. Diesen Wert kannst du unter „Bearbeiten“ eintragen.' : again),
-      row('Verstrichene Zeit', w.elapsedS ? L.fmtHms(w.elapsedS) : dash, w.elapsedS ? (w.stravaId ? src : 'Vom ersten bis zum letzten Punkt der Aufzeichnung.') : again),
-      row('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}.${w.stravaId ? '' : ' Unter 0,8 m/s gilt als Pause.'}` : again),
+      (w.peakKmh || !(w.stravaKmh || fit)) && row('Spitze zwischen zwei Punkten', w.peakKmh ? `${L.fmtNum(w.peakKmh, 1)} km/h` : dash, w.peakKmh ? 'Schnellster Weg zwischen nur zwei GPS-Punkten der Datei. Ein einziger GPS-Sprung kann den Wert stark erhöhen. Strava rechnet ähnlich, kann aber trotzdem etwas anderes anzeigen. Diesen Wert kannst du unter „Bearbeiten“ eintragen.' : again),
+      row('Verstrichene Zeit', w.elapsedS ? L.fmtHms(w.elapsedS) : dash, w.elapsedS ? (w.stravaId || fit ? src : 'Vom ersten bis zum letzten Punkt der Aufzeichnung.') : again),
+      row('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}.${w.stravaId || fit ? '' : ' Unter 0,8 m/s gilt als Pause.'}` : again),
       row('Puls, Schnitt / Maximum', w.avgHr ? `${w.avgHr} / ${w.maxHr ?? none}` : dash, w.avgHr ? 'Aus der Datei, in Schlägen pro Minute.' : 'In dieser Aufzeichnung ist kein Puls enthalten.'),
-      w.cadence !== null && row('Trittfrequenz', `${L.fmtNum(w.cadence)} pro min`, 'Schnitt aus der Datei, ohne die Zeit, in der du nicht getreten hast.'),
+      w.cadence !== null && row('Trittfrequenz', `${L.fmtNum(w.cadence)} pro min`, `Schnitt aus der Datei, ${fit ? 'wie vom Gerät gespeichert.' : 'ohne die Zeit, in der du nicht getreten hast.'}`),
       w.watts !== null && row('Leistung', `${L.fmtNum(w.watts)} Watt`, 'Schnitt aus der Datei.'),
       w.tempC !== null && row('Temperatur', `${L.fmtNum(w.tempC)} °C`, 'Schnitt aus der Datei, vom Sensor deines Geräts.'),
       row(effort[0], effort[1], effort[2]), w.power && row(power[0], power[1], power[2])] : []),
