@@ -3,6 +3,7 @@ import * as S from './store.js';
 import { parseGpx } from './gpx.js';
 import { parseFit, isFit } from './fit.js';
 import { parseStrava, planImport, readFromZip, unpack } from './strava.js';
+import * as A from './auswertung.js';
 import { chart, svg } from './charts.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,13 +69,14 @@ function viewToday(data) {
     h('div', { className: 'pair' },
       h('button', { className: c ? 'quiet' : '', onclick: () => open('eintragen', 'checkin', c ? { date: day } : null) }, c ? 'Check ändern' : 'Morgen-Check'),
       h('button', { className: c ? '' : 'quiet', onclick: () => open('eintragen', 'training') }, 'Training')),
-    installNote(),
+    installNote(), weekNote(data, day),
     L.backupDue(data, now().getTime()) && h('div', { className: 'note' }, h('p', {}, h('b', {}, 'Zeit für eine Sicherung. '), 'Deine Daten liegen nur auf diesem Gerät.'), h('button', { onclick: backup }, 'Sicherung speichern')),
     hint.level !== null && rowDetail('Hinweis', `${reasons.length} von 3`, h('p', {}, 'So viele Punkte sprechen heute gegen volles Training:'), h('ul', { className: 'plain' }, hint.checks.map((x) => h('li', {}, x.detail))), h('p', { className: 'small' }, 'Die Grenzwerte sind Startwerte. Der Hinweis ist keine medizinische Aussage.')),
     rowDetail('Schlaf', c ? L.fmtDur(c.sleepMin) : 'fehlt', h('p', {}, sl.count ? `Schnitt ${L.fmtDur(sl.avg)} aus ${sl.count} ${sl.count === 1 ? 'Nacht' : 'Nächten'} der letzten 14 Tage, ohne heute.` : 'Noch keine früheren Nächte erfasst.'), c && h('p', {}, `Schlafqualität ${c.quality} von 5.`)),
     rowDetail('Gefühl', c ? `${c.feel} von 5` : 'fehlt', h('p', {}, 'Deine eigene Einschätzung aus dem Morgen-Check.')),
     rowDetail('Belastung diese Woche', L.fmtNum(week.sum), week.workouts.length ? h('ul', { className: 'plain' }, week.workouts.map((w) => h('li', {}, `${dayLabel(w.date)} ${L.SPORTS[w.sport]}: ${w.effort === null ? 'Anstrengung fehlt' : `${w.min} min × ${w.effort} = ${L.fmtNum(L.load(w))}`}`))) : h('p', {}, 'Diese Woche noch kein Training.'),
       h('p', {}, week.avg === null && week.noEffortBefore ? 'Kein Vergleich möglich: In den vier Wochen davor fehlt bei mindestens einem Training die Anstrengung.' : week.avg === null ? 'Den Vergleich mit früher gibt es, sobald vier Wochen erfasst sind.' : `Schnitt der vier Wochen davor: ${L.fmtNum(week.avg)}.`)),
+    goalRow(data, week.workouts),
     h('h2', {}, 'Letztes Training'), last ? h('ul', { className: 'list' }, workoutRow(last)) : h('p', { className: 'soft' }, 'Noch keins eingetragen.'),
   ];
 }
@@ -135,7 +137,7 @@ function form(onsave, ...kids) {
 function checkinForm(data) {
   const date = ui.edit?.date || today(), c = data.checkins.find((x) => x.date === date);
   const f = form(async (f) => {
-    const n = { date: readDate(f), sleepMin: readDur(f, 1440), quality: need(radio(f, 'quality'), 'Wie war deine Schlafqualität? Bitte wähl 1 bis 5.'), feel: need(radio(f, 'feel'), 'Wie fühlst du dich? Bitte wähl 1 bis 5.'), weight: null };
+    const n = { date: readDate(f), sleepMin: readDur(f, 1440), quality: need(radio(f, 'quality'), 'Wie war deine Schlafqualität? Bitte wähl 1 bis 5.'), feel: need(radio(f, 'feel'), 'Wie fühlst du dich? Bitte wähl 1 bis 5.'), digest: radio(f, 'digest'), weight: null };
     const kg = f.weight.value.trim().replace(',', '.');
     if (kg) { n.weight = Number(kg); if (!(n.weight >= 20 && n.weight <= 400)) throw new Error('Das Gewicht stimmt nicht. Beispiel: 81,5'); }
     if (n.date !== c?.date && getData().checkins.some((x) => x.date === n.date) && !(await ask('Check ersetzen?', `Für ${niceDay(n.date)} gibt es schon einen Morgen-Check.`, 'Ersetzen'))) return;
@@ -144,6 +146,7 @@ function checkinForm(data) {
     back();
   }, dateField(date), durField('Wie lange hast du geschlafen?', c?.sleepMin),
   scale('quality', 'Schlafqualität', 1, 5, c?.quality, ['schlecht', 'sehr gut']), scale('feel', 'Wie fühlst du dich?', 1, 5, c?.feel, ['erschöpft', 'topfit']),
+  scale('digest', 'Wie ist deine Verdauung? (freiwillig)', 1, 5, c?.digest, ['schlecht', 'sehr gut'], true),
   field('weight', 'Gewicht in kg (freiwillig)', h('input', { type: 'text', inputMode: 'decimal', maxLength: 6, value: c?.weight ? L.fmtNum(c.weight, 1) : '' })));
   return [f, c && ui.edit && h('button', { className: 'link', onclick: () => removeCheck(c) }, 'Diesen Check löschen')];
 }
@@ -281,7 +284,7 @@ function viewCheck(data) {
   const sl = L.sleepAverage(data, c.date), hint = L.dayHint(data, c.date), diff = sl.count ? c.sleepMin - Math.round(sl.avg) : 0;
   return [h('div', { className: 'top' }, h('h1', {}, 'Morgen-Check'), h('p', { className: 'soft' }, longDay(c.date))),
     ...board([['Schlaf (Std.)', L.fmtDur(c.sleepMin).replace(' h', ''), sl.count ? `Schnitt der 14 Tage davor: ${L.fmtDur(sl.avg)} aus ${sl.count} ${sl.count === 1 ? 'Nacht' : 'Nächten'}. Das sind ${L.fmtDur(Math.abs(diff))} ${diff < 0 ? 'weniger' : 'mehr'}.` : 'Davor ist keine Nacht erfasst, ein Vergleich geht noch nicht.'],
-      ['Schlafqualität', `${c.quality} von 5`, 'Deine eigene Einschätzung.'], ['Gefühl', `${c.feel} von 5`, 'Deine eigene Einschätzung.'], ['Gewicht (kg)', c.weight !== null ? L.fmtNum(c.weight, 1) : '–', c.weight !== null ? 'Von dir eingetragen.' : 'Nicht eingetragen.']]),
+      ['Schlafqualität', `${c.quality} von 5`, 'Deine eigene Einschätzung.'], ['Gefühl', `${c.feel} von 5`, 'Deine eigene Einschätzung.'], c.digest !== null && ['Verdauung', `${c.digest} von 5`, 'Deine eigene Einschätzung.'], ['Gewicht (kg)', c.weight !== null ? L.fmtNum(c.weight, 1) : '–', c.weight !== null ? 'Von dir eingetragen.' : 'Nicht eingetragen.']]),
     h('div', { className: 'note' }, h('p', {}, h('b', {}, `Hinweis an diesem Tag: ${HEAD[hint.level]}`)), hint.checks.map((x) => h('p', { className: 'small soft' }, x.detail))),
     actions(() => open('eintragen', 'checkin', { date: c.date }), () => removeCheck(c))];
 }
@@ -309,27 +312,91 @@ function viewHistory(data) {
   const weeks = L.weekSeries(data, day), wMax = niceMax(Math.max(...weeks.map((w) => w.sum)), [600, 1200, 2000, 3000, 4000, 6000, 8000]);
   const kg = data.checkins.filter((c) => c.weight !== null).slice(-30), sMax = Math.max(600, ...nights.map((d) => by.get(d).sleepMin));
   const list = data.workouts.filter((w) => !ui.filter || w.sport === ui.filter).reverse();
-  const out = [h('div', { className: 'top' }, h('h1', {}, 'Verlauf')), h('h2', {}, 'Schlaf, letzte 14 Tage')];
+  const out = [h('div', { className: 'top' }, h('h1', {}, 'Verlauf')), h('ul', { className: 'list' }, link('Wochenrückblick', 'Schlaf, Training und Gewicht im Vergleich zur Vorwoche', 'woche', { week: L.weekStart(day) }), link('Was gibt mir Kraft?', 'Wann du im Training mehr Kraft hattest', 'kraft'), link('Meine Ziele', goalText(data.goals), 'ziele')),
+    h('h2', {}, 'Schlaf, letzte 14 Tage')];
   if (nights.length) {
     out.push(h('p', { className: 'soft' }, `Schnitt ${L.fmtDur(avg)} aus ${nights.length} ${nights.length === 1 ? 'Nacht' : 'Nächten'}${nights.length > 1 ? ' (gestrichelt)' : ''}`),
       chart(days.map((d, i) => { const c = by.get(d); return { value: c ? c.sleepMin : null, label: i % 3 === 1 ? dayLabel(d, { day: 'numeric', month: 'numeric' }) : '', text: c ? `${cap(niceDay(d))}: ${L.fmtDur(c.sleepMin)}, Qualität ${c.quality}, Gefühl ${c.feel}` : `${cap(niceDay(d))}: nicht erfasst` }; }),
         { name: 'Schlafdauer der letzten 14 Tage', color: 'var(--sleep)', max: sMax, ticks: [0, 240, 480], tick: (t) => `${t / 60} h`, avg: nights.length > 1 ? avg : null }));
   } else out.push(h('p', { className: 'soft' }, 'In den letzten 14 Tagen ist kein Morgen-Check erfasst.'));
-  if (data.checkins.length) out.push(h('details', { open: ui.checksOpen, ontoggle: (e) => { ui.checksOpen = e.target.open; } }, h('summary', {}, h('span', {}, 'Morgen-Checks ansehen')), h('ul', { className: 'list' }, [...data.checkins].reverse().slice(0, 60).map((c) => h('li', {}, h('button', { className: 'row', onclick: () => open('check', null, { date: c.date }) }, h('span', {}, h('b', {}, cap(niceDay(c.date))), h('small', {}, `Qualität ${c.quality} · Gefühl ${c.feel}${c.weight ? ` · ${L.fmtNum(c.weight, 1)} kg` : ''}`)), h('span', { className: 'num' }, L.fmtDur(c.sleepMin))))))));
+  if (data.checkins.length) out.push(h('details', { open: ui.checksOpen, ontoggle: (e) => { ui.checksOpen = e.target.open; } }, h('summary', {}, h('span', {}, 'Morgen-Checks ansehen')), h('ul', { className: 'list' }, [...data.checkins].reverse().slice(0, 60).map((c) => h('li', {}, h('button', { className: 'row', onclick: () => open('check', null, { date: c.date }) }, h('span', {}, h('b', {}, cap(niceDay(c.date))), h('small', {}, `Qualität ${c.quality} · Gefühl ${c.feel}${c.digest ? ` · Verdauung ${c.digest}` : ''}${c.weight ? ` · ${L.fmtNum(c.weight, 1)} kg` : ''}`)), h('span', { className: 'num' }, L.fmtDur(c.sleepMin))))))));
   out.push(h('h2', {}, 'Belastung pro Woche'));
   if (weeks.some((w) => w.sum)) out.push(chart(weeks.map((w, i) => ({ value: w.sum, label: i % 2 ? dayLabel(w.start, { day: 'numeric', month: 'numeric' }) : '', text: `Woche ab ${dayLabel(w.start, { day: 'numeric', month: 'numeric' })}: ${L.fmtNum(w.sum)} aus ${w.count} ${w.count === 1 ? 'Training' : 'Trainings'}${w.noEffort ? `, ${w.noEffort} ohne Anstrengung` : ''}${i === 7 ? ', läuft noch' : ''}` })),
     { name: 'Belastung der letzten 8 Wochen', color: 'var(--load)', max: wMax, ticks: [0, wMax / 2, wMax], tick: (t) => L.fmtNum(t) }));
   else out.push(h('p', { className: 'soft' }, 'In den letzten 8 Wochen ist kein Training erfasst.'));
   out.push(...rideSection(data));
   if (kg.length > 1) {
-    const v = kg.map((c) => c.weight), a = Math.floor(Math.min(...v) - 0.5), b = Math.ceil(Math.max(...v) + 0.5);
-    out.push(h('h2', {}, 'Gewicht'), h('p', { className: 'soft' }, 'Die Skala beginnt nicht bei null, damit kleine Änderungen sichtbar sind.'),
-      chart(kg.map((c, i) => ({ value: c.weight, at: (Date.parse(c.date) - Date.parse(kg[0].date)) / (Date.parse(kg.at(-1).date) - Date.parse(kg[0].date)), label: i === 0 || i === kg.length - 1 ? dayLabel(c.date, { day: 'numeric', month: 'numeric' }) : '', text: `${cap(niceDay(c.date))}: ${L.fmtNum(c.weight, 1)} kg` })), { name: 'Gewichtsverlauf', color: 'var(--weight)', line: true, min: a, max: b, ticks: [a, b], tick: (t) => `${t} kg` }));
+    const t = A.weightTrend(data, day), pts = t.points.slice(-30), v = pts.flatMap((c) => [c.kg, c.avg]), a = Math.floor(Math.min(...v) - 0.5), b = Math.ceil(Math.max(...v) + 0.5), goal = data.goals.weightKg, fig = (n, x) => h('div', {}, h('b', {}, x), h('span', {}, n));
+    out.push(h('h2', {}, 'Gewicht'), t.now.n > 0 && h('div', { className: 'figs' }, fig('kg, Schnitt 7 Tage', L.fmtNum(t.now.avg, 1)), t.change !== null && fig('kg zur Woche davor', signed(t.change, (x) => L.fmtNum(x, 1))), goal && fig('kg bis zum Ziel', L.fmtNum(Math.abs(t.now.avg - goal), 1))),
+      h('p', { className: 'soft' }, `${t.now.n ? `Aus ${t.now.n} ${t.now.n === 1 ? 'Wert' : 'Werten'}. ` : 'In den letzten 7 Tagen ist kein Gewicht erfasst. '}${t.change === null ? 'Den Vergleich gibt es ab 3 Werten in jeder der beiden Wochen. ' : ''}Punkte sind einzelne Werte, die Linie ist der Schnitt über 7 Tage. Die Skala beginnt nicht bei null.`),
+      chart(pts.map((c, i) => ({ value: c.kg, trend: c.avg, at: (Date.parse(c.date) - Date.parse(pts[0].date)) / (Date.parse(pts.at(-1).date) - Date.parse(pts[0].date)), label: i === 0 || i === pts.length - 1 ? dayLabel(c.date, { day: 'numeric', month: 'numeric' }) : '', text: `${cap(niceDay(c.date))}: ${L.fmtNum(c.kg, 1)} kg, Schnitt 7 Tage ${L.fmtNum(c.avg, 1)} kg` })), { name: 'Gewichtsverlauf', color: 'var(--weight)', line: true, min: a, max: b, ticks: [a, b], tick: (t) => `${t} kg` }));
   } else if (kg.length) out.push(h('h2', {}, 'Gewicht'), h('p', { className: 'soft' }, `${L.fmtNum(kg[0].weight, 1)} kg am ${dayLabel(kg[0].date)}. Den Verlauf siehst du ab dem zweiten Eintrag.`));
   out.push(h('h2', {}, 'Trainings'), h('div', { className: 'chips' }, [['', 'Alle'], ...Object.entries(L.SPORTS)].map(([k, t]) => h('button', { 'aria-pressed': String(ui.filter === k), onclick: () => { ui.filter = k; ui.shown = 30; const y = scrollY; render(); scrollTo(0, y); } }, t))),
     list.length ? h('ul', { className: 'list' }, list.slice(0, ui.shown).map(workoutRow)) : h('p', { className: 'soft' }, 'Hier ist noch nichts eingetragen.'),
     list.length > ui.shown && h('button', { className: 'quiet wide', onclick: () => { ui.shown += 30; const y = scrollY; render(); scrollTo(0, y); } }, 'Mehr anzeigen'));
   return out;
+}
+
+// ---------- Auswertungen ----------
+const link = (title, text, view, edit) => h('li', {}, h('button', { className: 'row more', onclick: () => open(view, null, edit) }, h('span', {}, h('b', {}, title), h('small', {}, text))));
+const goalName = (g) => (g.sport === 'alle' ? 'Training' : L.SPORTS[g.sport]);
+const goalText = (g) => [g.perWeek && `${g.perWeek}× ${goalName(g)} pro Woche`, g.weightKg && `Zielgewicht ${L.fmtNum(g.weightKg, 1)} kg`].filter(Boolean).join(' · ') || 'Noch keine festgelegt';
+function goalRow(data, workouts) {
+  const g = data.goals; if (!g.perWeek) return null;
+  const n = A.goalCount(workouts, g);
+  return rowDetail(`Wochenziel ${goalName(g)}`, `${n} von ${g.perWeek}`, h('p', {}, n >= g.perWeek ? 'Für diese Woche erreicht.' : `In dieser Woche noch ${g.perWeek - n}.`), h('button', { className: 'link', onclick: () => open('ziele') }, 'Ziele ändern'));
+}
+/** Montags auf die abgeschlossene Woche hinweisen, wenn dort etwas eingetragen ist. */
+function weekNote(data, day) {
+  if (L.weekStart(day) !== day) return null;
+  const week = L.addDays(day, -7), r = A.weekReview(data, week, day).cur;
+  return (r.count || r.sleep.n) && h('div', { className: 'note' }, h('p', {}, h('b', {}, 'Deine letzte Woche ist komplett.')), h('button', { className: 'quiet', onclick: () => open('woche', null, { week }) }, 'Rückblick ansehen'));
+}
+const signed = (v, f) => (f(Math.abs(v)) === f(0) ? '±0' : `${v > 0 ? '+' : '−'}${f(Math.abs(v))}`);
+const versus = (v, f) => (f(Math.abs(v)) === f(0) ? 'wie in der Vorwoche' : `${signed(v, f)} zur Vorwoche`);
+function viewWeek(data) {
+  const day = today(), start = ui.edit?.week || L.weekStart(day), r = A.weekReview(data, start, day), { cur, prev } = r, first = A.firstWeek(data), short = (d) => dayLabel(d, { day: 'numeric', month: 'numeric' });
+  const move = (n) => () => { ui.edit = { week: L.addDays(start, 7 * n) }; render(); scrollTo(0, 0); }, num = (v) => L.fmtNum(v), one = (v) => L.fmtNum(v, 1);
+  const line = (name, value, ...notes) => h('li', {}, h('div', { className: 'row' }, h('span', {}, h('b', {}, name), h('small', {}, notes.filter(Boolean).join(' · '))), h('span', { className: 'num' }, value)));
+  const total = (name, k, f, gap, gapText) => { const missing = cur[gap] || prev?.[gap]; return line(name, f(cur[k]), cur[gap] ? `${cur[gap]} ${gapText}` : '', !prev ? '' : missing ? 'kein Vergleich, weil Angaben fehlen' : versus(cur[k] - prev[k], f)); };
+  const average = (name, k, f, unit) => { const a = cur[k], d = A.diffAvg(a, prev?.[k]); return line(name, a.n ? f(a.avg) : '–', a.n ? `Schnitt aus ${a.n} ${a.n === 1 ? unit : unit === 'Nacht' ? 'Nächten' : unit === 'Tag' ? 'Tagen' : 'Werten'}` : 'nicht erfasst', d === null ? '' : versus(d, f)); };
+  const sports = Object.entries(L.SPORTS).map(([k, t]) => [cur.workouts.filter((w) => w.sport === k).length, t]).filter(([n]) => n).map(([n, t]) => `${n}× ${t}`).join(', '), g = data.goals;
+  return [h('div', { className: 'top' }, h('h1', {}, start === L.weekStart(day) ? 'Diese Woche' : start === L.addDays(L.weekStart(day), -7) ? 'Letzte Woche' : `Woche ab ${short(start)}`), h('p', { className: 'soft' }, `${short(start)} bis ${dayLabel(r.end, { day: 'numeric', month: 'numeric', year: 'numeric' })}`)),
+    h('div', { className: 'pair' }, h('button', { className: 'quiet', disabled: !first || start <= first, onclick: move(-1) }, 'Woche davor'), h('button', { className: 'quiet', disabled: start >= L.weekStart(day), onclick: move(1) }, 'Woche danach')),
+    h('p', { className: 'soft small' }, !prev ? 'Einen Vergleich gibt es, sobald auch die Woche davor vollständig erfasst ist.' : r.running ? `Die Woche läuft noch. Verglichen wird mit der Vorwoche bis ${dayLabel(day, { weekday: 'long' })}.` : 'Verglichen wird mit der ganzen Woche davor.'),
+    h('h2', {}, 'Schlaf und Befinden'), h('ul', { className: 'list' }, average('Schlaf', 'sleep', L.fmtDur, 'Nacht'), average('Schlafqualität', 'quality', one, 'Nacht'), average('Gefühl', 'feel', one, 'Tag'), (cur.digest.n || prev?.digest.n) > 0 && average('Verdauung', 'digest', one, 'Tag'), average('Gewicht (kg)', 'weight', one, 'Wert')),
+    h('h2', {}, 'Training'), h('ul', { className: 'list' }, line('Trainings', num(cur.count), sports, prev && versus(cur.count - prev.count, num)), total('Trainingszeit', 'min', L.fmtDur), total('Belastung', 'load', num, 'noEffort', 'ohne Anstrengung'),
+      (cur.rides || prev?.rides) > 0 && total('Kilometer auf dem Rad', 'km', one, 'noKm', 'ohne Kilometer'), (cur.rides || prev?.rides) > 0 && total('Höhenmeter', 'hm', num, 'noHm', 'ohne Höhenmeter'), g.perWeek && line('Wochenziel', `${A.goalCount(cur.workouts, g)} von ${g.perWeek}`, `${g.perWeek}× ${goalName(g)}, nach deinem jetzigen Ziel`)),
+    cur.count > 0 && h('h2', {}, 'Einträge'), cur.count > 0 && h('ul', { className: 'list' }, [...cur.workouts].reverse().map(workoutRow))];
+}
+const POWER_RULES = ['Verglichen wird die Kraft (1 bis 5), die du bei deinen Trainings einträgst. Schlaf, Gefühl und Verdauung kommen aus dem Morgen-Check desselben Tages.',
+  `Ein Vergleich erscheint ab ${A.EVAL.groupMin} Trainings in jeder der beiden Gruppen und nutzt die letzten ${A.EVAL.maxWorkouts} Trainings mit Kraft-Angabe. Die Grenze beim Schlaf ist deine eigene Mitte.`,
+  '„Auffällig“ heißt: Bei rein zufälliger Verteilung käme ein so großer Unterschied in weniger als 5 von 100 Fällen vor. Bei fünf Vergleichen kann trotzdem mal ein Zufall dabei sein.',
+  'Ein Zusammenhang ist kein Beweis für eine Ursache. An Tagen mit viel Schlaf kann auch etwas anderes besser gewesen sein.'];
+function viewPower(data) {
+  const { count, factors } = A.powerFactors(data, ui.powerSport), ready = factors.filter((f) => f.ready), clear = ready.filter((f) => f.clear), one = (v) => v.toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  const group = (t, x) => h('div', { className: 'bar' }, h('span', {}, t), h('i', {}, svg('svg', { viewBox: '0 0 100 8', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, svg('rect', { width: x.avg * 20, height: 8, fill: 'var(--load)' }))), h('b', {}, one(x.avg)), h('small', {}, `${x.n} Trainings`));
+  const lack = (f) => [[f.yes, f.a.n], [f.no, f.b.n]].filter(([, n]) => n < A.EVAL.groupMin).map(([t, n]) => `„${t}“: ${n} von ${A.EVAL.groupMin}`).join(', ');
+  return [h('div', { className: 'top' }, h('h1', {}, 'Was gibt mir Kraft?')),
+    h('div', { className: 'chips' }, [['', 'Alle'], ...Object.entries(L.SPORTS)].map(([k, t]) => h('button', { 'aria-pressed': String((ui.powerSport || '') === k), onclick: () => { ui.powerSport = k; render(); } }, t))),
+    h('div', { className: 'note' }, h('p', {}, h('b', {}, clear.length ? `Auffällig: ${clear.map((f) => f.name).join(', ')}` : ready.length ? 'Bisher nichts Auffälliges' : 'Noch zu wenige Einträge')),
+      h('p', {}, ready.length ? `Grundlage: ${count} Trainings, bei denen du deine Kraft eingetragen hast.` : `Bisher ${count === 1 ? 'hat 1 Training' : `haben ${count} Trainings`} eine Kraft-Angabe. Trag bei jedem Training deine Kraft ein und füll morgens den Check aus.`)),
+    ...ready.map((f) => h('section', {}, h('h2', {}, f.name), group(f.yes, f.a), group(f.no, f.b), h('p', { className: 'soft small' }, f.clear ? 'Auffälliger Unterschied. Das ist ein Hinweis, kein Beweis.' : f.a.avg === f.b.avg ? 'Kein Unterschied.' : 'Der Unterschied kann gut Zufall sein.'))),
+    ready.length < factors.length && h('h2', {}, 'Dafür fehlen noch Trainings'), ready.length < factors.length && h('ul', { className: 'plain soft' }, factors.filter((f) => !f.ready).map((f) => h('li', {}, `${f.name} – ${lack(f)}`))),
+    h('details', {}, h('summary', {}, h('span', {}, 'So wird verglichen')), h('div', {}, POWER_RULES.map((t) => h('p', {}, t))))];
+}
+function viewGoals(data) {
+  const g = data.goals, f = form((f) => {
+    const n = { sport: new FormData(f).get('goal'), perWeek: readNum(f, 'times', 'Trainings pro Woche', 14, true) || null, weightKg: null }, kg = f.goalkg.value.trim().replace(',', '.');
+    if (n.perWeek && !n.sport) throw new Error('Bitte wähl, welches Training zählen soll.');
+    if (!n.perWeek) n.sport = null;
+    if (kg) { n.weightKg = Number(kg); if (!(n.weightKg >= 20 && n.weightKg <= 400)) throw new Error('Das Zielgewicht stimmt nicht. Beispiel: 78,5'); }
+    S.putGoals(n); toast('Ziele gespeichert'); back();
+  }, field('times', 'Wie oft pro Woche?', h('input', { type: 'text', inputMode: 'numeric', maxLength: 2, value: g.perWeek ?? '' })),
+  h('fieldset', {}, h('legend', {}, 'Welches Training zählt?'), h('div', { className: 'opts n4' }, [['alle', 'Jedes Training'], ...Object.entries(L.SPORTS)].map(([k, t]) => h('label', {}, h('input', { type: 'radio', name: 'goal', value: k, checked: g.sport === k, id: `goal-${k}` }), h('span', {}, t))))),
+  field('goalkg', 'Zielgewicht in kg', h('input', { type: 'text', inputMode: 'decimal', maxLength: 6, value: g.weightKg ? L.fmtNum(g.weightKg, 1) : '' })));
+  return [h('div', { className: 'top' }, h('h1', {}, 'Meine Ziele')), h('p', { className: 'soft' }, 'Alles ist freiwillig. Leere Felder bedeuten: kein Ziel.'), f,
+    h('p', { className: 'soft small' }, h('br'), 'Zur Orientierung: Die Weltgesundheitsorganisation (WHO) empfiehlt Erwachsenen Kräftigung an mindestens 2 Tagen pro Woche.')];
 }
 
 // ---------- Mehr ----------
@@ -368,6 +435,8 @@ function viewMore(data) {
       h('li', {}, `Schlaf mindestens ${R.sleepDrop / 60} Stunde unter deinem Schnitt der letzten ${R.sleepWindow} Tage. Bei weniger als ${R.sleepMinEntries} früheren Nächten: unter ${R.sleepFloor / 60} Stunden.`), h('li', {}, 'Gefühl 1 oder 2 von 5.'),
       h('li', {}, `Belastung gestern über dem 1,5-Fachen deines üblichen Trainingstags der ${R.loadWindow} Tage davor. Erst ab ${R.loadMinDays} Trainingstagen.`)),
       h('p', {}, 'Kein Punkt: nichts spricht gegen Training. Ein Punkt: eher locker. Zwei oder drei: besser erholen.'), h('p', {}, 'Die Grenzwerte sind Startwerte und kein wissenschaftlicher Standard. Bei Beschwerden frag bitte eine Ärztin oder einen Arzt.'))),
+    h('details', {}, h('summary', {}, h('span', {}, 'Wochenrückblick und Gewicht')), h('div', {}, h('p', {}, 'Läuft die Woche noch, zählt auch die Vorwoche nur bis zum gleichen Wochentag. Schnitte werden erst ab 3 Einträgen je Woche verglichen.'), h('p', {}, 'Gewichtstrend: Schnitt aller Werte der letzten 7 Tage. Einzelne Werte schwanken von Tag zu Tag, der Schnitt gleicht das etwas aus.'))),
+    h('details', {}, h('summary', {}, h('span', {}, 'Was gibt mir Kraft?')), h('div', {}, POWER_RULES.map((t) => h('p', {}, t)))),
     h('details', {}, h('summary', {}, h('span', {}, 'Radfahrten')), h('div', {}, h('p', {}, 'Tempo im Schnitt: Kilometer ÷ Stunden in Bewegung. Pausen: verstrichene Zeit − Bewegungszeit.'), h('p', {}, `Der schnellste Schnitt zählt erst ab ${L.BEST_MIN_KM} km. Höhenmeter und Höchsttempo aus GPS-Daten sind ungefähr.`), h('p', {}, 'Puls, Trittfrequenz, Leistung und Temperatur erscheinen nur, wenn dein Gerät sie aufgezeichnet hat.'))),
     h('details', {}, h('summary', {}, h('span', {}, 'Kalorien')), h('div', {}, h('p', {}, 'Geschätzt: Faktor × Gewicht × Stunden. Die Faktoren stammen aus dem „2024 Adult Compendium of Physical Activities“ (pacompendium.com).'),
       h('p', {}, 'Rad nach Schnitt: unter 16,1 km/h 4,0 · bis 19,3 km/h 6,8 · bis 22,5 km/h 8,0 · bis 25,7 km/h 10,0 · bis 32,2 km/h 12,0 · darüber 16,8.'), h('p', {}, 'Tennis 6,8, ab Anstrengung 7: 8,0. Krafttraining 3,5, ab Anstrengung 7: 6,0. Die Grenze bei Anstrengung 7 ist unser Startwert.'), h('p', {}, 'Das ist eine grobe Orientierung, der Ruheverbrauch ist enthalten. Dein eigener Eintrag geht immer vor.'))),
@@ -394,19 +463,20 @@ function open(view, tab, edit = null) { trail.push({ view: ui.view, tab: ui.tab,
 function back() { const t = trail.pop() || { view: 'verlauf', edit: null, y: 0 }; show(t.view, t.tab, t.edit, t.y); }
 function leaveDeleted() { while (['fahrt', 'check', 'eintragen'].includes(trail.at(-1)?.view)) trail.pop(); back(); }
 const mayLeave = async () => !ui.dirty || ask('Änderungen verwerfen?', 'Deine Eingaben auf dieser Seite sind noch nicht gespeichert.', 'Verwerfen', true, 'Weiter bearbeiten');
-const backButton = () => (trail.length || ['fahrt', 'check'].includes(ui.view)) && h('button', { className: 'back', onclick: async () => { if (await mayLeave()) back(); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M15 5l-7 7 7 7' })), 'Zurück');
+const SUB = ['fahrt', 'check', 'woche', 'kraft', 'ziele'], filling = () => ['eintragen', 'ziele'].includes(ui.view);
+const backButton = () => (trail.length || SUB.includes(ui.view)) && h('button', { className: 'back', onclick: async () => { if (await mayLeave()) back(); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d: 'M15 5l-7 7 7 7' })), 'Zurück');
 function render() {
   ui.drawnOn = today(); ui.dirty = false;
   try {
     const data = getData();
-    main.replaceChildren(...[backButton(), ...{ heute: viewToday, eintragen: viewEntry, verlauf: viewHistory, fahrt: viewWorkout, check: viewCheck, mehr: viewMore }[ui.view](data)].filter(Boolean));
+    main.replaceChildren(...[backButton(), ...{ heute: viewToday, eintragen: viewEntry, verlauf: viewHistory, fahrt: viewWorkout, check: viewCheck, woche: viewWeek, kraft: viewPower, ziele: viewGoals, mehr: viewMore }[ui.view](data)].filter(Boolean));
   } catch (e) { main.replaceChildren(h('div', { className: 'top' }, h('h1', {}, 'Tagesform')), h('p', { className: 'err' }, e.newer ? e.message : `Deine Daten konnten nicht geladen werden. ${e.message}`)); }
-  $('nav').replaceChildren(...NAV.map(([k, t, d]) => h('button', { 'aria-current': ui.view === k || (k === 'verlauf' && ['fahrt', 'check'].includes(ui.view)) ? 'page' : null, onclick: async () => { if (await mayLeave()) go(k, k === 'eintragen' ? 'checkin' : null); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d })), t)));
+  $('nav').replaceChildren(...NAV.map(([k, t, d]) => h('button', { 'aria-current': ui.view === k || (k === 'verlauf' && SUB.includes(ui.view)) ? 'page' : null, onclick: async () => { if (await mayLeave()) go(k, k === 'eintragen' ? 'checkin' : null); } }, svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, svg('path', { d })), t)));
 }
 render();
 // Neuer Tag oder Änderung in einem anderen Fenster: neu zeichnen, aber keine halb ausgefüllten Formulare verwerfen.
-document.addEventListener('visibilitychange', () => { if (!document.hidden && ui.view !== 'eintragen' && ui.drawnOn !== today()) render(); });
-addEventListener('storage', () => { if (ui.view !== 'eintragen') render(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !filling() && ui.drawnOn !== today()) render(); });
+addEventListener('storage', () => { if (!filling()) render(); });
 if (!PREVIEW) {
   navigator.storage?.persist?.().catch(() => {});
   const sw = navigator.serviceWorker, hadOld = !!sw?.controller;

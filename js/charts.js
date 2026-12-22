@@ -6,7 +6,7 @@ export function svg(tag, attrs = {}, ...kids) {
   e.append(...kids);
   return e;
 }
-/** items: [{label, value|null, text, at: 0..1 (nur Linie)}], opt: {color, name, avg, max, tick, line} */
+/** items: [{label, value|null, text, at: 0..1, trend: Wert für die Linie (nur Linie)}], opt: {color, name, avg, max, tick, line} */
 export function chart(items, opt) {
   const W = 340, H = 190, L = 0, R = 340, T = 16, B = 164;
   const vals = items.map((i) => i.value).filter((v) => v !== null);
@@ -18,8 +18,8 @@ export function chart(items, opt) {
   read.className = 'read small soft'; read.setAttribute('aria-live', 'polite');
   const marks = [];
   if (opt.line) {
-    const pts = items.map((it, i) => [x(i), y(it.value)]);
-    root.append(svg('path', { d: 'M' + pts.map((p) => p.join(' ')).join('L'), fill: 'none', stroke: opt.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
+    const pts = items.map((it, i) => [x(i), y(it.value)]), line = items.map((it, i) => [x(i), y(it.trend ?? it.value)]);
+    root.append(svg('path', { d: 'M' + line.map((p) => p.join(' ')).join('L'), fill: 'none', stroke: opt.color, 'stroke-width': 2, 'stroke-linejoin': 'round' }));
     pts.forEach(([a, b]) => marks.push(svg('circle', { cx: a, cy: b, r: 4, fill: opt.color, stroke: 'var(--bg)', 'stroke-width': 2 })));
   } else items.forEach((it, i) => {
     const h = it.value === null ? 0 : Math.max(it.value ? 2 : 0, B - y(it.value)), w = Math.min(24, step - 4), r = Math.min(4, h, w / 2), a = x(i) - w / 2;
