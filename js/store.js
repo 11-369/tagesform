@@ -20,7 +20,10 @@ export function cleanWorkout(w) {
   return { id: w.id.slice(0, 60), date: w.date, sport: w.sport, min: w.min, effort: w.effort,
     power: opt(w.power, (x) => isInt(x, 1, 5)), note: typeof w.note === 'string' ? w.note.slice(0, 500) : '',
     start: opt(w.start, isTime), distanceKm: opt(w.distanceKm, (x) => isNum(x, 0, 5000)),
-    elevM: opt(w.elevM, (x) => isNum(x, 0, 50000)), avgHr: opt(w.avgHr, (x) => isNum(x, 25, 250)) };
+    elevM: opt(w.elevM, (x) => isNum(x, 0, 50000)), avgHr: opt(w.avgHr, (x) => isNum(x, 25, 250)),
+    // seit Version 1.1, in älteren Einträgen einfach nicht vorhanden
+    maxHr: opt(w.maxHr, (x) => isNum(x, 25, 250)), movingS: opt(w.movingS, (x) => isInt(x, 1, 172800)), elapsedS: opt(w.elapsedS, (x) => isInt(x, 1, 2592000)),
+    maxKmh: opt(w.maxKmh, (x) => isNum(x, 0, 200)), kcal: opt(w.kcal, (x) => isInt(x, 0, 30000)) };
 }
 export function cleanData(d) {
   if (!d || d.app !== 'tagesform' || !Array.isArray(d.checkins) || !Array.isArray(d.workouts)) bad('Das ist keine Sicherung aus Tagesform.');

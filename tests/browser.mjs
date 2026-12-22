@@ -32,11 +32,13 @@ let pts = ''; for (let s = 0; s <= 3600; s += 5) pts += `<trkpt lat="${50 + (s *
 const gpx = `<?xml version="1.0"?><gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"><trk><name>Privat</name><type>cycling</type><trkseg>${pts}</trkseg></trk></gpx>`;
 await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from('<gpx><trk>') }); await has('keine lesbare GPX-Datei');
 await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('18 km'); await has('Puls im Schnitt 140');
-assert.equal(await p.inputValue('#date'), day); assert.equal(await p.inputValue('#std'), '1'); await shot('datei'); await pick('effort', 5); await tap('Speichern'); await has('Belastung 300');
-await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await pick('effort', 5); await tap('Speichern'); await has('Schon eingetragen?'); await tap('Abbrechen');
+assert.equal(await p.inputValue('#date'), day); assert.equal(await p.inputValue('#std'), '1'); await shot('datei'); await p.fill('#kcal', '1.234'); await pick('effort', 5); await tap('Speichern'); await has('1.234 kcal'); await has('18 km/h'); await shot('fahrt');
+await p.evaluate(() => { const k = 'tagesform.daten', d = JSON.parse(localStorage[k]), r = d.workouts.find((x) => x.sport === 'rad'); delete r.maxKmh; delete r.elapsedS; delete r.movingS; localStorage[k] = JSON.stringify(d); });
+await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', { name: 'x.gpx', mimeType: 'text/xml', buffer: Buffer.from(gpx) }); await has('Schon eingetragen?'); await tap('Ergänzen'); await has('Fahrt ergänzt'); await has('1.234 kcal');
+{ const r = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts.find((x) => x.sport === 'rad')); assert.deepEqual([r.kcal, r.effort, r.elapsedS, r.maxKmh], [1234, 5, 3600, 18]); }
 const raw = await p.evaluate(() => localStorage.getItem('tagesform.daten')); assert.equal(JSON.parse(raw).workouts.length, 2); assert.ok(!/"lat"|Privat|50\.0/.test(raw)); ok('GPX: gelesen, kaputte Datei erklärt, Doppelung erkannt, keine Route gespeichert');
 
-await nav('Verlauf'); await p.locator('.row', { hasText: 'Tennis' }).click(); assert.equal(await p.locator('#effort-7').isChecked(), true); await pick('effort', 8); await tap('Speichern'); await has('960'); ok('Eintrag ändern');
+await nav('Verlauf'); await p.locator('.row', { hasText: 'Tennis' }).last().click(); await tap('Bearbeiten'); assert.equal(await p.locator('#effort-7').isChecked(), true); await pick('effort', 8); await p.getByText('Strecke und Kalorien').click(); await p.fill('#km', 'abc'); await tap('Speichern'); await has('Bitte gib eine Zahl ein'); await p.fill('#km', ''); await tap('Speichern'); await p.locator('summary', { hasText: 'Belastung' }).click(); await has('120 min × Anstrengung 8 = 960'); ok('Eintrag ändern');
 await p.reload(); await has('Heute eher locker'); ok('Daten nach Neustart noch da');
 
 await nav('Mehr'); const before = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten')));
@@ -46,7 +48,8 @@ await nav('Mehr'); await p.setInputFiles('#restore', { name: 'a.json', mimeType:
 await p.setInputFiles('#restore', f); await tap('Ersetzen'); await has('Heute eher locker');
 const after = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten'))); assert.deepEqual([after.checkins, after.workouts], [before.checkins, before.workouts]); ok('Sichern, alles löschen, einspielen: alles wie vorher');
 
-await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad' }).click(); await tap('Dieses Training löschen'); await tap('Löschen'); await has('Verlauf'); assert.equal(await p.locator('.row', { hasText: 'Rad' }).count(), 0); ok('Eintrag löschen');
+await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(); await tap('Löschen'); await tap('Endgültig löschen'); await has('Verlauf'); assert.equal(await p.locator('.row', { hasText: 'Rad,' }).count(), 0); ok('Eintrag löschen');
+await nav('Eintragen'); await tap('Training'); await pick('sport', 'rad'); await p.fill('#std', '2'); await p.fill('#mins', '4'); await p.fill('#km', '35,2'); await p.fill('#hm', '480'); await pick('effort', 4); await tap('Speichern'); await nav('Verlauf'); await has('Bestwerte auf dem Rad'); await tap('Monat'); await has('35 km'); ok('Fahrt von Hand mit Kilometern, Summen und Bestwerten');
 
 await p.evaluate(() => navigator.serviceWorker.ready); await p.reload(); await ctx.setOffline(true); await new Promise((r) => server.close(r) || server.closeAllConnections());
 await p.reload(); await has('Heute eher locker'); await nav('Verlauf'); await has('Belastung pro Woche'); ok('Öffnet ohne Internet'); await ctx.setOffline(false);
@@ -54,5 +57,6 @@ const block = await p.evaluate(() => fetch('https://example.com/?x=1').then(() =
 assert.deepEqual(reqs.filter((r) => !/^GET (http:\/\/localhost|blob:)/.test(r) && !r.includes('example.com')), []); assert.deepEqual(hits.filter((h) => !/^GET \/app\/[\w./-]*$/.test(h)), []); ok('Keine Einträge ins Netz, Senden ist gesperrt');
 assert.deepEqual(errors.filter((e) => !/example\.com|Content Security Policy/.test(e)), []);
 
-for (const w of [320, 390, 1280]) { await p.setViewportSize({ width: w, height: 800 }); for (const v of ['Heute', 'Eintragen', 'Verlauf', 'Mehr']) { await nav(v); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${v} zu breit bei ${w}`); } } ok('Passt auf 320, 390 und 1280 px');
+for (const w of [320, 390, 1280]) { await p.setViewportSize({ width: w, height: 800 }); for (const v of ['Heute', 'Eintragen', 'Verlauf', 'Mehr']) { await nav(v); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${v} zu breit bei ${w}`); }
+  await nav('Verlauf'); await p.locator('.row', { hasText: 'Rad,' }).last().click(); await has('Höchsttempo'); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `Fahrt zu breit bei ${w}`); } ok('Passt auf 320, 390 und 1280 px');
 await b.close();

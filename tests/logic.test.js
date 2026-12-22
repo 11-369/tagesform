@@ -63,8 +63,26 @@ test('GPX: Pause zählt nicht, Strecke, Höhe und Puls stimmen, keine Koordinate
   for (let s = 605; s <= 1200; s += 5) { lat = pts[120].lat; add(s, 160); }                  // 10 min Pause
   for (let s = 1205; s <= 1800; s += 5) { lat += 25 / 111195; add(s, 160); }                 // 10 min mit 5 m/s
   const r = summarize([pts], 'gravel_cycling');
-  assert.equal(r.min, 20); assert.ok(Math.abs(r.distanceKm - 6) <= 0.1, String(r.distanceKm));
+  assert.equal(r.min, 20); assert.equal(r.elapsedS, 1800); assert.ok(Math.abs(r.movingS - 1200) <= 10); assert.ok(Math.abs(r.maxKmh - 18) < 0.3, String(r.maxKmh)); assert.equal(r.maxHr, 140); assert.ok(Math.abs(r.distanceKm - 6) <= 0.1, String(r.distanceKm));
   assert.ok(Math.abs(r.elevM - 60) <= 3); assert.equal(r.avgHr, 140); assert.equal(r.sport, 'rad');
   assert.ok(!/lat|lon/.test(JSON.stringify(r)));
 });
 test('GPX ohne Zeiten wird abgelehnt', () => assert.throws(() => summarize([[]]), /keine Zeiten/));
+test('GPX: GPS-Sprung ergibt kein falsches Höchsttempo', () => {
+  const t0 = Date.parse('2026-12-20T09:00:00Z'), pts = Array.from({ length: 300 }, (_, s) => ({ lat: 50 + (s * 5) / 111195 + (s === 100 ? 0.01 : 0), lon: 8, t: t0 + s * 1000, ele: null, hr: null }));
+  const r = summarize([pts]); assert.ok(r.maxKmh < 19, String(r.maxKmh)); assert.equal(r.maxHr, null);
+});
+const ride = (date, km, movingS, hm, x = {}) => ({ id: date + km, date, sport: 'rad', min: Math.round(movingS / 60), effort: 4, distanceKm: km, movingS, elevM: hm, ...x });
+test('Schnitt mit ausgedachten Werten: 35,2 km in 2:04:05 = 17,0 km/h', () => {
+  assert.equal(L.avgKmh(ride(D, 35.2, 7445, 480)).toFixed(1), '17.0'); assert.equal(L.fmtHms(7445), '2:04:05 h'); assert.equal(L.fmtHms(9070 - 7445), '0:27:05 h');
+  assert.equal(L.avgKmh(ride(D, null, 3600, null)), null);
+});
+test('Radsummen pro Woche und Monat, auch über den Jahreswechsel, fehlende Werte gezählt', () => {
+  const data = { checkins: [], workouts: [ride('2026-12-31', 40, 7200, 300), ride('2027-01-01', 20, 3600, null), ride('2026-11-30', 10, 1800, 50), { ...ride('2027-01-02', 99, 60, 1), sport: 'tennis' }] };
+  const m = L.ridePeriods(data, '2027-01-02', 'monat', 3); assert.deepEqual(m.map((p) => [p.start, p.km]), [['2026-11-01', 10], ['2026-12-01', 40], ['2027-01-01', 20]]); assert.equal(m[2].noHm, 1);
+  const w = L.ridePeriods(data, '2027-01-02', 'woche', 2); assert.deepEqual(w.map((p) => [p.start, p.km, p.hm, p.sec]), [['2026-12-21', 0, 0, 0], ['2026-12-28', 60, 300, 10800]]);
+});
+test('Bestwerte: Schnitt erst ab 10 km', () => {
+  const b = L.rideBests({ workouts: [ride('2026-12-01', 9, 600, 10), ride('2026-12-02', 50, 9000, 700), ride('2026-12-03', 20, 2880, 100)] });
+  assert.equal(b.km.value, 50); assert.equal(b.hm.value, 700); assert.equal(b.kmh.w.distanceKm, 20); assert.equal(L.rideBests({ workouts: [] }).km, null);
+});

@@ -22,6 +22,30 @@ export const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length :
 export const fmtDur = (min) => { const m = Math.round(min); return `${Math.floor(m / 60)}:${pad(m % 60)} h`; };
 export const fmtNum = (n, digits = 0) => n.toLocaleString('de-DE', { maximumFractionDigits: digits });
 
+/** 7445 Sekunden -> "2:04:05 h" */
+export const fmtHms = (s) => `${Math.floor(s / 3600)}:${pad(Math.floor(s / 60) % 60)}:${pad(Math.round(s) % 60)} h`;
+export const rideSeconds = (w) => w.movingS ?? w.min * 60;
+export const avgKmh = (w) => (w.distanceKm ? w.distanceKm / (rideSeconds(w) / 3600) : null);
+export const BEST_MIN_KM = 10;
+
+const addMonths = (s, n) => { const i = Number(s.slice(0, 4)) * 12 + Number(s.slice(5, 7)) - 1 + n; return `${Math.floor(i / 12)}-${pad((i % 12) + 1)}-01`; };
+/** Radsummen für die letzten n Wochen oder Monate, der laufende Zeitraum steht am Ende. */
+export function ridePeriods(data, day, kind, n) {
+  const step = (s, k) => (kind === 'monat' ? addMonths(s, k) : addDays(s, 7 * k)), cur = kind === 'monat' ? day.slice(0, 7) + '-01' : weekStart(day);
+  return Array.from({ length: n }, (_, i) => {
+    const start = step(cur, i - n + 1), end = step(start, 1), rides = data.workouts.filter((w) => w.sport === 'rad' && w.date >= start && w.date < end);
+    const sum = (f) => rides.reduce((a, w) => a + (f(w) ?? 0), 0);
+    return { start, count: rides.length, km: sum((w) => w.distanceKm), hm: sum((w) => w.elevM), sec: sum(rideSeconds),
+      noKm: rides.filter((w) => w.distanceKm === null).length, noHm: rides.filter((w) => w.elevM === null).length };
+  });
+}
+/** Bestwerte aller Radfahrten. Der Schnitt zählt erst ab 10 km, damit kurze Strecken ihn nicht verzerren. */
+export function rideBests(data) {
+  const rides = data.workouts.filter((w) => w.sport === 'rad');
+  const top = (f) => rides.reduce((b, w) => { const v = f(w); return v && (!b || v > b.value) ? { value: v, w } : b; }, null);
+  return { km: top((w) => w.distanceKm), hm: top((w) => w.elevM), kmh: top((w) => (w.distanceKm >= BEST_MIN_KM ? avgKmh(w) : null)) };
+}
+
 export const load = (w) => w.min * w.effort;
 
 export function dailyLoads(workouts) {

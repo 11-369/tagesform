@@ -34,3 +34,8 @@ test('Voller Speicher meldet einen Fehler', () => {
   const m = fresh(); m.setItem = () => { throw new Error('quota'); };
   assert.throws(() => S.putCheckin(c), /Speicher ist voll/);
 });
+test('Einträge und Sicherungen aus Version 1.0 bleiben lesbar', () => {
+  const m = fresh(), old = JSON.stringify({ app: 'tagesform', version: 1, created: '2026-12-22T09:00:00Z', lastBackup: null, checkins: [c], workouts: [{ ...w, distanceKm: 35, elevM: 480 }] });
+  m.setItem('tagesform.daten', old); const r = S.loadData(); assert.equal(r.rescued, false);
+  assert.equal(r.data.workouts[0].distanceKm, 41); assert.equal(r.data.workouts[0].kcal, null); assert.equal(S.readBackup(old).workouts.length, 1);
+});
