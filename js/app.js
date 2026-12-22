@@ -149,14 +149,15 @@ function checkinForm(data) {
 function workoutForm(data) {
   const w = ui.edit || {}, isOld = !!w.id;
   const facts = [w.distanceKm != null && `${L.fmtNum(w.distanceKm, 2)} km`, w.movingS && `${L.fmtHms(w.movingS)} in Bewegung`, w.elevM != null && `etwa ${L.fmtNum(w.elevM)} Höhenmeter`, w.maxKmh && `bis ${L.fmtNum(w.maxKmh, 1)} km/h`, w.avgHr != null && `Puls im Schnitt ${w.avgHr}`, w.cadence != null && `Trittfrequenz ${w.cadence}`, w.watts != null && `${w.watts} Watt`, w.tempC != null && `${w.tempC} °C`].filter(Boolean);
-  const more = h('details', { open: w.sport === 'rad' || w.distanceKm != null || w.elevM != null || w.kcal != null }, h('summary', {}, h('span', {}, 'Strecke und Kalorien (freiwillig)')), h('div', {},
+  const more = h('details', { open: w.sport === 'rad' || w.distanceKm != null || w.elevM != null || w.kcal != null || w.stravaKmh != null }, h('summary', {}, h('span', {}, 'Strecke und Kalorien (freiwillig)')), h('div', {},
     field('km', 'Kilometer', h('input', { type: 'text', inputMode: 'decimal', maxLength: 8, value: w.distanceKm != null ? L.fmtNum(w.distanceKm, 2) : '' })),
     field('hm', 'Höhenmeter', h('input', { type: 'text', inputMode: 'numeric', maxLength: 7, value: w.elevM != null ? L.fmtNum(w.elevM) : '' })),
+    field('vmax', 'Höchsttempo aus Strava (km/h)', h('input', { type: 'text', inputMode: 'decimal', maxLength: 6, value: w.stravaKmh != null ? L.fmtNum(w.stravaKmh, 1) : '' })),
     field('kcal', 'Kalorien aus Strava (leer lassen = wird geschätzt)', h('input', { type: 'text', inputMode: 'numeric', maxLength: 7, value: w.kcal != null ? L.fmtNum(w.kcal) : '' }))));
   const f = form(async (f) => {
     const sport = need(new FormData(f).get('sport'), 'Bitte wähl eine Sportart.');
     const n = { id: w.id || S.newId(), date: readDate(f), sport, min: readDur(f, 2880), effort: need(radio(f, 'effort'), 'Wie anstrengend war es? Bitte wähl 0 bis 10.'),
-      power: radio(f, 'power'), note: f.note.value.trim(), start: w.start || null, distanceKm: readNum(f, 'km', 'Kilometer', 5000), elevM: readNum(f, 'hm', 'Höhenmeter', 50000, true), kcal: readNum(f, 'kcal', 'Kalorien', 30000, true),
+      power: radio(f, 'power'), note: f.note.value.trim(), start: w.start || null, distanceKm: readNum(f, 'km', 'Kilometer', 5000), elevM: readNum(f, 'hm', 'Höhenmeter', 50000, true), stravaKmh: readNum(f, 'vmax', 'Höchsttempo', 200), kcal: readNum(f, 'kcal', 'Kalorien', 30000, true),
       avgHr: w.avgHr ?? null, maxHr: w.maxHr ?? null, movingS: w.movingS ?? null, elapsedS: w.elapsedS ?? null, maxKmh: w.maxKmh ?? null, peakKmh: w.peakKmh ?? null, cadence: w.cadence ?? null, tempC: w.tempC ?? null, watts: w.watts ?? null };
     if (n.min !== w.min) { n.movingS = null; if (n.elapsedS < n.min * 60) n.elapsedS = null; } // Dauer von Hand geändert
     if (n.start && n.date !== w.date) n.start = null;
@@ -238,7 +239,8 @@ function viewWorkout(data) {
     w.note && h('div', { className: 'note' }, h('p', {}, w.note)),
     ride && h('h2', {}, 'Weitere Werte'),
     ...(ride ? [row('Höchsttempo', w.maxKmh ? `${L.fmtNum(w.maxKmh, 1)} km/h` : dash, w.maxKmh ? 'Schnellster Abschnitt über mindestens 5 Sekunden. Einzelne GPS-Fehler fallen so kaum ins Gewicht, eine ganz kurze echte Spitze wird aber etwas zu niedrig angezeigt.' : again),
-      row('Spitze, wie bei Strava', w.peakKmh ? `${L.fmtNum(w.peakKmh, 1)} km/h` : dash, w.peakKmh ? 'Schnellster Weg zwischen nur zwei GPS-Punkten. So rechnet laut eigener Hilfe auch Strava. Ein einziger GPS-Sprung kann den Wert stark erhöhen. Liegt er weit über dem Höchsttempo darüber, ist ein Messfehler wahrscheinlich.' : again),
+      w.stravaKmh !== null && row('Höchsttempo laut Strava', `${L.fmtNum(w.stravaKmh, 1)} km/h`, 'Von dir aus Strava übernommen.'),
+      row('Spitze zwischen zwei Punkten', w.peakKmh ? `${L.fmtNum(w.peakKmh, 1)} km/h` : dash, w.peakKmh ? 'Schnellster Weg zwischen nur zwei GPS-Punkten der Datei. Ein einziger GPS-Sprung kann den Wert stark erhöhen. Strava rechnet ähnlich, kann aber trotzdem etwas anderes anzeigen. Diesen Wert kannst du unter „Bearbeiten“ eintragen.' : again),
       row('Verstrichene Zeit', w.elapsedS ? L.fmtHms(w.elapsedS) : dash, w.elapsedS ? 'Vom ersten bis zum letzten Punkt der Aufzeichnung.' : again),
       row('Pausen', w.elapsedS && w.movingS ? L.fmtHms(w.elapsedS - w.movingS) : dash, w.elapsedS && w.movingS ? `${L.fmtHms(w.elapsedS)} − ${L.fmtHms(w.movingS)}. Unter 0,8 m/s gilt als Pause.` : again),
       row('Puls, Schnitt / Maximum', w.avgHr ? `${w.avgHr} / ${w.maxHr ?? none}` : dash, w.avgHr ? 'Aus der Datei, in Schlägen pro Minute.' : 'In dieser Aufzeichnung ist kein Puls enthalten.'),

@@ -57,7 +57,7 @@ export function summarize(segments, type = '') {
     if (!i) continue;
     const step = (seg[i].t - seg[i - 1].t) / 1000;
     if (step < 0 || haversine(seg[i - 1], seg[i]) > 33.4 * Math.max(step, 1)) { j = i; continue; }
-    if (step > 0) peakMs = Math.max(peakMs, haversine(seg[i - 1], seg[i]) / step); // wie Strava: nur zwei Punkte
+    if (step > 0) peakMs = Math.max(peakMs, haversine(seg[i - 1], seg[i]) / step); // Spitze zwischen nur zwei Punkten
     while (j + 1 < i && seg[i].t - seg[j + 1].t >= 5000) j++;
     const dt = (seg[i].t - seg[j].t) / 1000;
     if (dt >= 5) maxMs = Math.max(maxMs, haversine(seg[j], seg[i]) / dt);

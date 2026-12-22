@@ -1,5 +1,5 @@
 // Rechenregeln. Keine Oberfläche, kein Speicher. Datum immer als "JJJJ-MM-TT".
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.5.0';
 export const SPORTS = { tennis: 'Tennis', rad: 'Rad', kraft: 'Krafttraining', sonstiges: 'Sonstiges' };
 export const RULES = { sleepWindow: 14, sleepMinEntries: 7, sleepDrop: 60, sleepFloor: 360, feelLow: 2, loadWindow: 28, loadMinDays: 5, loadFactor: 1.5 };
 
