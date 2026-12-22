@@ -1,5 +1,5 @@
 // Legt die Seite (keine Einträge) auf dem Gerät ab, damit sie ohne Internet öffnet.
-const VERSION = 'afa50fc114a9';
+const VERSION = '71de71fd701c';
 const FILES = ['./', 'index.html', 'style.css', 'manifest.webmanifest', 'js/app.js', 'js/logic.js', 'js/store.js', 'js/gpx.js', 'js/charts.js', 'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png'];
 const NAME = 'tagesform-' + VERSION;
 self.addEventListener('install', (e) => e.waitUntil(caches.open(NAME).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting())));

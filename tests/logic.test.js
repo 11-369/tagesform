@@ -99,3 +99,7 @@ test('GPX: Trittfrequenz ohne Rollen, Leistung mit Nullen, Temperatur', () => {
   const t0 = Date.parse('2026-12-20T09:00:00Z'), pts = Array.from({ length: 201 }, (_, s) => ({ lat: 50 + (s * 5) / 111195, lon: 8, t: t0 + s * 1000, ele: null, hr: null, cad: s % 2 ? 80 : 0, watt: s % 2 ? 200 : 0, temp: 12 }));
   const r = summarize([pts]); assert.deepEqual([r.cadence, r.watts, r.tempC, r.avgHr], [80, 100, 12, null]);
 });
+test('GPX: GPS-Sprung um 16 m erhöht nur die Spitze, nicht das Höchsttempo', () => {
+  const t0 = Date.parse('2026-12-05T09:00:00Z'), pts = Array.from({ length: 300 }, (_, s) => ({ lat: 50 + (s * 5 + (s === 100 ? 16 : 0)) / 111195, lon: 8, t: t0 + s * 1000, ele: null, hr: null }));
+  const r = summarize([pts]); assert.equal(r.peakKmh, 75.6); assert.ok(r.maxKmh < 31, String(r.maxKmh));
+});

@@ -51,12 +51,13 @@ export function summarize(segments, type = '') {
   }
   if (moving < 60) throw new Error('In dieser Datei ist weniger als eine Minute Bewegung aufgezeichnet.');
   // Höchsttempo über mindestens 5 Sekunden, Sprünge über 120 km/h gelten als GPS-Fehler
-  let maxMs = 0, maxHr = 0;
+  let maxMs = 0, maxHr = 0, peakMs = 0;
   for (const seg of segments) for (let i = 0, j = 0; i < seg.length; i++) {
     if (seg[i].hr >= 25 && seg[i].hr <= 250) maxHr = Math.max(maxHr, seg[i].hr);
     if (!i) continue;
     const step = (seg[i].t - seg[i - 1].t) / 1000;
     if (step < 0 || haversine(seg[i - 1], seg[i]) > 33.4 * Math.max(step, 1)) { j = i; continue; }
+    if (step > 0) peakMs = Math.max(peakMs, haversine(seg[i - 1], seg[i]) / step); // wie Strava: nur zwei Punkte
     while (j + 1 < i && seg[i].t - seg[j + 1].t >= 5000) j++;
     const dt = (seg[i].t - seg[j].t) / 1000;
     if (dt >= 5) maxMs = Math.max(maxMs, haversine(seg[j], seg[i]) / dt);
@@ -65,6 +66,6 @@ export function summarize(segments, type = '') {
   const t = (type || '').toLowerCase();
   const sport = /cycl|bik|ride|gravel|rad|^1$/.test(t) || !t ? 'rad' : /tennis/.test(t) ? 'tennis' : 'sonstiges';
   return { start: start.toISOString(), date: isoDate(start), min: Math.round(moving / 60), sport,
-    movingS: Math.round(moving), elapsedS: Math.round((all.reduce((m, p) => Math.max(m, p.t), 0) - start) / 1000), maxKmh: maxMs ? Math.round(maxMs * 36) / 10 : null, maxHr: maxHr ? Math.round(maxHr) : null,
+    movingS: Math.round(moving), elapsedS: Math.round((all.reduce((m, p) => Math.max(m, p.t), 0) - start) / 1000), maxKmh: maxMs ? Math.round(maxMs * 36) / 10 : null, peakKmh: peakMs ? Math.round(peakMs * 36) / 10 : null, maxHr: maxHr ? Math.round(maxHr) : null,
     distanceKm: Math.round(dist / 10) / 100, elevM: hasEle ? Math.round(climb) : null, avgHr: mean('hr'), cadence: mean('cad'), tempC: mean('temp'), watts: mean('watt') };
 }
