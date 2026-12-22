@@ -1,5 +1,5 @@
 // Rechenregeln. Keine Oberfläche, kein Speicher. Datum immer als "JJJJ-MM-TT".
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 export const SPORTS = { tennis: 'Tennis', rad: 'Rad', kraft: 'Krafttraining', sonstiges: 'Sonstiges' };
 export const RULES = { sleepWindow: 14, sleepMinEntries: 7, sleepDrop: 60, sleepFloor: 360, feelLow: 2, loadWindow: 28, loadMinDays: 5, loadFactor: 1.5 };
 
@@ -39,7 +39,8 @@ export function calories(w, checkins) {
     const v = avgKmh(w);
     if (!v) return { missing: 'km' };
     met = RIDE_MET.find(([mph]) => v / 1.609344 < mph)[1];
-  } else if (SPORT_MET[w.sport]) met = SPORT_MET[w.sport][w.effort >= HARD ? 1 : 0];
+  } else if (SPORT_MET[w.sport] && w.effort == null) return { missing: 'effort' };
+  else if (SPORT_MET[w.sport]) met = SPORT_MET[w.sport][w.effort >= HARD ? 1 : 0];
   else return { missing: 'sport' };
   const kgs = checkins.filter((c) => c.weight != null).sort((a, b) => a.date.localeCompare(b.date));
   const c = kgs.filter((x) => x.date <= w.date).at(-1) || kgs[0]; // letztes Gewicht vor dem Training, sonst das erste danach
@@ -67,11 +68,14 @@ export function rideBests(data) {
   return { km: top((w) => w.distanceKm), hm: top((w) => w.elevM), kmh: top((w) => (w.distanceKm >= BEST_MIN_KM ? avgKmh(w) : null)) };
 }
 
-export const load = (w) => w.min * w.effort;
+/** null, solange die Anstrengung fehlt (zum Beispiel nach einem Strava-Import). */
+export const load = (w) => (w.effort == null ? null : w.min * w.effort);
+const sumLoad = (ws) => ws.reduce((s, w) => s + (load(w) ?? 0), 0);
+const noEffort = (ws) => ws.filter((w) => w.effort == null).length;
 
 export function dailyLoads(workouts) {
   const m = new Map();
-  for (const w of workouts) m.set(w.date, (m.get(w.date) || 0) + load(w));
+  for (const w of workouts) if (w.effort != null) m.set(w.date, (m.get(w.date) || 0) + load(w));
   return m;
 }
 
@@ -90,8 +94,8 @@ export function weekInfo(data, day) {
   const dates = [...data.workouts, ...data.checkins].map((e) => e.date).sort();
   const enough = dates.length > 0 && dates[0] < addDays(from, 7);
   const before = data.workouts.filter((w) => w.date >= from && w.date < start);
-  return { start, count: inWeek.length, sum: inWeek.reduce((s, w) => s + load(w), 0), workouts: inWeek,
-    avg: enough ? before.reduce((s, w) => s + load(w), 0) / 4 : null };
+  return { start, count: inWeek.length, sum: sumLoad(inWeek), noEffort: noEffort(inWeek), noEffortBefore: noEffort(before), workouts: inWeek,
+    avg: enough && !noEffort(before) ? sumLoad(before) / 4 : null };
 }
 
 export function weekSeries(data, day, n = 8) {
@@ -123,7 +127,9 @@ export function dayHint(data, day) {
   const loads = dailyLoads(data.workouts);
   const base = [...loads].filter(([d, v]) => d >= from && d < y && v > 0).map(([, v]) => v);
   const yl = loads.get(y) || 0;
-  if (base.length < RULES.loadMinDays) {
+  if (data.workouts.some((w) => w.date === y && w.effort == null)) {
+    checks.push({ key: 'load', hit: null, reason: '', detail: 'Bei einem Training von gestern fehlt die Anstrengung, deshalb zählt dieser Punkt nicht.' });
+  } else if (base.length < RULES.loadMinDays) {
     checks.push({ key: 'load', hit: null, reason: '',
       detail: `Belastung gestern ${fmtNum(yl)}. Ein Vergleich geht erst ab 5 früheren Trainingstagen (jetzt ${base.length}).` });
   } else {

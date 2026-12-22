@@ -16,14 +16,14 @@ export function cleanCheckin(c) {
   return { date: c.date, sleepMin: c.sleepMin, quality: c.quality, feel: c.feel, weight: opt(c.weight, (x) => isNum(x, 20, 400)) };
 }
 export function cleanWorkout(w) {
-  if (!w || typeof w.id !== 'string' || !w.id || !isDate(w.date) || !Object.hasOwn(SPORTS, w.sport) || !isInt(w.min, 1, 2880) || !isInt(w.effort, 0, 10)) bad('Ein Training ist unvollständig oder ungültig.');
-  return { id: w.id.slice(0, 60), date: w.date, sport: w.sport, min: w.min, effort: w.effort,
+  if (!w || typeof w.id !== 'string' || !w.id || !isDate(w.date) || !Object.hasOwn(SPORTS, w.sport) || !isInt(w.min, 1, 2880) || (w.effort != null && !isInt(w.effort, 0, 10))) bad('Ein Training ist unvollständig oder ungültig.');
+  return { id: w.id.slice(0, 60), date: w.date, sport: w.sport, min: w.min, effort: w.effort ?? null,
     power: opt(w.power, (x) => isInt(x, 1, 5)), note: typeof w.note === 'string' ? w.note.slice(0, 500) : '',
     start: opt(w.start, isTime), distanceKm: opt(w.distanceKm, (x) => isNum(x, 0, 5000)),
     elevM: opt(w.elevM, (x) => isNum(x, 0, 50000)), avgHr: opt(w.avgHr, (x) => isNum(x, 25, 250)),
     // seit Version 1.1, in älteren Einträgen einfach nicht vorhanden
     maxHr: opt(w.maxHr, (x) => isNum(x, 25, 250)), movingS: opt(w.movingS, (x) => isInt(x, 1, 172800)), elapsedS: opt(w.elapsedS, (x) => isInt(x, 1, 2592000)),
-    maxKmh: opt(w.maxKmh, (x) => isNum(x, 0, 200)), peakKmh: opt(w.peakKmh, (x) => isNum(x, 0, 200)), stravaKmh: opt(w.stravaKmh, (x) => isNum(x, 0, 200)), kcal: opt(w.kcal, (x) => isInt(x, 0, 30000)),
+    maxKmh: opt(w.maxKmh, (x) => isNum(x, 0, 200)), peakKmh: opt(w.peakKmh, (x) => isNum(x, 0, 200)), stravaKmh: opt(w.stravaKmh, (x) => isNum(x, 0, 200)), stravaId: opt(w.stravaId, (x) => typeof x === 'string' && /^\d{1,20}$/.test(x)), kcal: opt(w.kcal, (x) => isInt(x, 0, 30000)),
     cadence: opt(w.cadence, (x) => isNum(x, 0, 250)), tempC: opt(w.tempC, (x) => isNum(x, -50, 60)), watts: opt(w.watts, (x) => isNum(x, 0, 3000)) };
 }
 export function cleanData(d) {
@@ -63,6 +63,7 @@ export function updateData(change) {
 export const putCheckin = (c, oldDate) => updateData((d) => {
   d.checkins = d.checkins.filter((x) => x.date !== c.date && x.date !== oldDate).concat(cleanCheckin(c)); });
 export const putWorkout = (w) => updateData((d) => { d.workouts = d.workouts.filter((x) => x.id !== w.id).concat(cleanWorkout(w)); });
+export const putWorkouts = (list) => updateData((d) => { const ids = new Set(list.map((w) => w.id)); d.workouts = d.workouts.filter((x) => !ids.has(x.id)).concat(list.map(cleanWorkout)); });
 export const removeCheckin = (date) => updateData((d) => { d.checkins = d.checkins.filter((x) => x.date !== date); });
 export const removeWorkout = (id) => updateData((d) => { d.workouts = d.workouts.filter((x) => x.id !== id); });
 export const markBackup = () => updateData((d) => { d.lastBackup = new Date().toISOString(); });

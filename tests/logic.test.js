@@ -91,7 +91,7 @@ test('Kalorien: Schätzung, eigener Wert, fehlende Angaben, Geschwindigkeitsstuf
   const r = L.calories(ride(D, 35.2, 7445, 480), kg); assert.equal(r.met, 6.8); assert.equal(r.kg, 82); assert.equal(r.value, 1150); // 6,8 × 82 × 2,068 = 1153,1
   assert.equal(L.calories(ride('2026-12-05', 35.2, 7445, 0), kg).kg, 80); assert.equal(L.calories(ride('2026-11-05', 35.2, 7445, 0), kg).kg, 80);
   assert.deepEqual(L.calories({ ...ride(D, 35, 7445, 0), kcal: 900 }, []), { value: 900, own: true });
-  assert.equal(L.calories(ride(D, 35, 7445, 0), []).missing, 'kg'); assert.equal(L.calories(ride(D, null, 7445, 0), kg).missing, 'km'); assert.equal(L.calories(wo(D, 60, 5, { sport: 'sonstiges' }), kg).missing, 'sport');
+  assert.equal(L.calories(ride(D, 35, 7445, 0), []).missing, 'kg'); assert.equal(L.calories({ ...wo(D, 60, 5), effort: null }, kg).missing, 'effort'); assert.equal(L.calories(ride(D, null, 7445, 0), kg).missing, 'km'); assert.equal(L.calories(wo(D, 60, 5, { sport: 'sonstiges' }), kg).missing, 'sport');
   assert.deepEqual([16, 16.2, 19.4, 22.6, 25.8, 32.3].map((v) => L.calories(ride(D, v, 3600, 0), kg).met), [4, 6.8, 8, 10, 12, 16.8]);
   assert.equal(L.calories(wo(D, 120, 7), kg).value, 1310); assert.equal(L.calories(wo(D, 60, 6, { sport: 'kraft' }), kg).met, 3.5);
 });

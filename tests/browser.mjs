@@ -3,6 +3,7 @@ import { createServer } from 'node:http';
 import { readFile, writeFile, mkdtemp } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
+import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const { chromium, devices } = createRequire(import.meta.url)('playwright');
 const root = new URL('..', import.meta.url), types = { html: 'text/html', js: 'text/javascript', css: 'text/css', png: 'image/png', webmanifest: 'application/manifest+json' };
@@ -45,6 +46,14 @@ await tap('Zurück'); await tap('Verwerfen'); await has('960'); await tap('Zurü
 await p.getByText('Morgen-Checks ansehen').click(); await p.locator('details .row').first().click(); await has('Hinweis an diesem Tag'); await tap('Bearbeiten'); await pick('feel', 5); await tap('Speichern'); await has('5 von 5'); await tap('Zurück'); await p.locator('details[open] .row').first().waitFor(); ok('Morgen-Check mit eigener Ansicht'); await nav('Heute'); await tap('Check ändern'); await tap('Zurück'); await has('Heute eher locker');
 await p.reload(); await has('Heute eher locker'); ok('Daten nach Neustart noch da');
 
+{ // Strava-Export als echtes ZIP: passt die Fahrt an, ergänzt neue ohne Anstrengung
+  const w = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts.find((x) => x.sport === 'rad')), de = (d) => { const z = (n) => String(n).padStart(2, '0'); return `${z(d.getUTCDate())}.${z(d.getUTCMonth() + 1)}.${d.getUTCFullYear()}, ${z(d.getUTCHours())}:${z(d.getUTCMinutes())}:${z(d.getUTCSeconds())}`; };
+  const csv = `Aktivitäts-ID,Aktivitätsdatum,Name der Aktivität,Aktivitätsart,Verstrichene Zeit,Distanz,Verstrichene Zeit,Bewegungszeit,Distanz,Höchstgeschw.,Höhenzunahme,Kalorien\n1,"${de(new Date(w.start))}",Privat,Radfahrt,6610,"24,36",6610,4344,24360,15,310,640\n2,"${de(new Date(Date.parse(w.start) - 5 * 864e5))}",Privat,Radfahrt,8000,"35,2",8000,7000,35200,16,480,\n`;
+  const dir = await mkdtemp(tmpdir() + '/tz-'); await writeFile(dir + '/activities.csv', csv); execFileSync('python3', ['-I', '-c', 'import zipfile,sys; z=zipfile.ZipFile(sys.argv[2],"w",zipfile.ZIP_DEFLATED); z.writestr("media/foto.txt","x"*200000); z.write(sys.argv[1],"activities.csv"); z.close()', dir + '/activities.csv', dir + '/export.zip']);
+  await nav('Eintragen'); await tap('Strava-Datei'); await p.setInputFiles('#gpx', dir + '/export.zip'); await has('angepasst werden: 1. Neue: 1.'); await has('24,36 km, 1:12:24 h, 310 Höhenmeter, max. 54 km/h'); await shot('export'); await tap('Übernehmen'); await has('Anstrengung fehlt');
+  const all = await p.evaluate(() => JSON.parse(localStorage['tagesform.daten']).workouts), a = all.find((x) => x.id === w.id); assert.deepEqual([a.distanceKm, a.elevM, a.movingS, a.stravaKmh, a.effort, a.kcal], [24.36, 310, 4344, 54, 5, 640]); assert.ok(!JSON.stringify(all).includes('Privat'));
+  await p.locator('.row', { hasText: '35 km' }).last().click(); await has('57,6 km/h'); await tap('Löschen'); await tap('Endgültig löschen'); ok('Strava-Export (ZIP): Werte exakt übernommen, neue Fahrt ergänzt');
+}
 await nav('Mehr'); const before = await p.evaluate(() => JSON.parse(localStorage.getItem('tagesform.daten')));
 await p.evaluate(() => { navigator.canShare = () => false; }); const [dl] = await Promise.all([p.waitForEvent('download'), tap('Sicherung speichern')]); const f = tmp + '/s.json'; await dl.saveAs(f);
 await tap('Alle Daten löschen'); await tap('Alles löschen'); await has('Wie war deine Nacht?'); assert.equal(await p.evaluate(() => localStorage.length), 0);
